@@ -1,25 +1,65 @@
-# Reclaim Desk — Community Lost & Found
+# FoundIt — Community Lost & Found
 
 A web app where people report lost or found items as "claim tickets", search and
-filter the board, and reclaim items through a verified, paid handover.
+filter the board, and get items back through a verified handover.
 
-Built with React, Vite and Tailwind CSS. Icons by lucide-react.
+Built with React, Vite and Tailwind CSS, with Supabase for accounts, data and
+photo storage. Icons by lucide-react; map by Leaflet + OpenStreetMap.
 
 ## Features
 
-- **Board of tickets** — every item is a claim ticket with a photo, reference
-  code and status stamp (Lost / Found / Returned).
-- **Search & filters** — free-text search plus filters for status, category,
-  location (with suggestions) and time window (presets or a custom date range),
-  and sorting (newest / oldest / A–Z).
-- **Report an item** — a guided form for lost or found items, with an optional
-  photo upload and required security, legal and service-charge conditions.
-- **Accounts** — users must sign up / log in before posting or claiming.
-- **Verified claims with a paywall** — claiming an item runs through ownership
-  verification, then a one-time ₦1,000 finder access fee, after which the
-  finder's contact is revealed.
-- **Conditions** — a clear page covering the security protocol, legal compliance
-  and the service-charge schedule.
+- **Board of tickets**: every item is a claim ticket with a photo, reference
+  code (`LF-2400`, …) and status stamp (Lost / Found / Returned).
+- **Search & filters**: free-text search plus filters for status, category,
+  location and time window, and sorting. `?q=` in the URL pre-fills the search.
+- **Report an item**: a guided form for lost or found items with an optional
+  photo. Photos are resized and re-encoded in the browser before upload, which
+  also strips EXIF data such as GPS location.
+- **Accounts**: email + password via Supabase Auth, required to post or claim.
+- **Verified claims**:
+  1. A signed-in user opens a listing and answers the reporter's verification question.
+  2. The reporter sees the answer under **My listings** and approves or rejects it.
+  3. Only an approved claimant can see the reporter's contact and pickup spot.
+  4. After the handover, the reporter marks the item returned and the ticket closes.
+
+## How data is protected
+
+All rules are enforced in the database, not the browser
+(`supabase/migrations/0001_listings.sql`):
+
+| Data | Who can see it |
+|---|---|
+| Listing (title, place, date, photo…) | Everyone |
+| Reporter's contact | The reporter, and claimants the reporter approved |
+| Verification question | Signed-in users who open a claim on an open listing |
+| A claim (answer, claimant contact) | The claimant and the reporter |
+
+Clients cannot set a listing's owner, reference code or status, approve their own
+claim, or mark someone else's item returned.
+
+## Supabase setup (one time)
+
+1. **Make sure the project is running.** In the [Supabase dashboard](https://supabase.com/dashboard),
+   open the project. If it says *Paused*, click **Restore**. If it's gone, create a
+   new project and update the two `VITE_SUPABASE_*` values below.
+2. **Create the tables.** Go to **SQL Editor → New query**, paste the whole of
+   `supabase/migrations/0001_listings.sql` and click **Run**. Then do the same with
+   `supabase/migrations/0002_item_photos.sql` (creates the photo bucket).
+3. **Auth redirect.** Under **Authentication → URL Configuration**, set the Site URL
+   to your live address and add `http://localhost:5173` to the redirect URLs, so
+   confirmation and password-reset links work.
+4. **Environment variables.** Copy the project URL and the `anon` public key from
+   **Project Settings → API** into `.env` locally, and into the Vercel project's
+   **Settings → Environment Variables** for the live site:
+
+   ```
+   VITE_SUPABASE_URL=https://<project-ref>.supabase.co
+   VITE_SUPABASE_ANON_KEY=<anon public key>
+   VITE_PAYSTACK_PUBLIC_KEY=<optional; not used yet>
+   ```
+
+   The anon key is meant to be public; the database rules above are what protect
+   the data. Never put the `service_role` key in this app.
 
 ## Getting started
 
@@ -32,8 +72,6 @@ npm run dev
 
 Then open the URL Vite prints (usually http://localhost:5173).
 
-### Build for production
-
 ```bash
 npm run build      # outputs to dist/
 npm run preview    # preview the production build locally
@@ -43,28 +81,22 @@ npm run preview    # preview the production build locally
 
 ```
 reclaim-desk/
-├── index.html            # HTML entry
-├── package.json
-├── vite.config.js
-├── tailwind.config.js
-├── postcss.config.js
+├── index.html                  # HTML entry, SEO tags, Leaflet from CDN
+├── public/                     # manifest, service worker, icons, robots, sitemap
+├── supabase/migrations/        # database schema, access rules, photo bucket
 └── src/
-    ├── main.jsx          # React entry — mounts <App />
-    ├── index.css         # Tailwind directives
-    └── App.jsx           # The entire application
+    ├── main.jsx                # React entry
+    ├── App.jsx                 # UI (board, report form, claims, auth)
+    ├── api.js                  # every Supabase call for listings, claims, photos
+    └── supabase.js             # Supabase client
 ```
 
-## Prototype notes / next steps
+## Not built yet
 
-This is a functional front-end prototype. The following are **simulated** and
-would be wired to real services for production:
-
-- **Authentication** — any email/password is accepted; no real accounts.
-- **Payments** — the ₦1,000 access fee is a demo checkout (no real charge).
-  In Nigeria this would typically integrate Paystack or Flutterwave.
-- **Storage** — accounts, listings and uploaded photos live in memory for the
-  session and reset on reload. A production build would persist these (e.g. a
-  database + object storage for images) and expose them via an API.
-
-Sample items use category placeholder thumbnails; items you post with a photo
-show the uploaded image.
+- **Notifications**: reporters aren't emailed when a claim arrives; they check
+  **My listings**. A database webhook or Edge Function could send emails.
+- **Payments**: the service-charge schedule is shown but nothing is charged.
+  Paystack is installed but not wired up.
+- **Moderation and abuse limits**: no report-a-listing button, admin view or
+  rate limiting yet.
+- **Map coverage**: pins only appear for about 24 known place names.

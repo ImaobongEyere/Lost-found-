@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
 const L = window.L;
 import { supabase, mapUser } from "./supabase";
+import * as api from "./api";
 import PaystackPop from "@paystack/inline-js";
 import {
   Search, MapPin, CalendarDays, Shield, Scale, Receipt, Plus, X, Check,
@@ -25,25 +26,6 @@ const CATEGORIES = [
   { id: "other", label: "Other", Icon: Package },
 ];
 const catMap = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
-
-const SEED = [
-  { type: "found", title: "iPhone 13, teal case", category: "electronics", location: "Ikeja City Mall, Lagos", pickup: "Ikeja City Mall, Info Desk (ground floor)", date: "2026-07-03", by: "Mall Security", note: "Handed in at the info desk. Locked; owner must confirm lock-screen photo.", value: 320000 },
-  { type: "lost", title: "Brown leather wallet", category: "wallets", location: "Yaba Bus Stop, Lagos", pickup: "Yaba Bus Stop, opposite UBA branch", date: "2026-07-05", by: "Chidi A.", note: "Contains a national ID and two bank cards. Small ink stain inside.", reward: 15000, value: 20000 },
-  { type: "found", title: "Bunch of keys, blue tag", category: "keys", location: "Lekki Phase 1 Gym", pickup: "Lekki Phase 1 Gym, Front Desk", date: "2026-07-04", by: "Front Desk", note: "Five keys on a ring with a small blue plastic tag.", value: 5000 },
-  { type: "lost", title: "National ID card", category: "documents", location: "Surulere, Lagos", pickup: "Surulere, Ojuelegba area", date: "2026-07-02", by: "Amaka O.", note: "Dropped somewhere between the market and the bank.", value: 0 },
-  { type: "found", title: "Silver wristwatch", category: "jewelry", location: "Wuse Market, Abuja", pickup: "Wuse Market, Gate 3 entrance", date: "2026-07-01", by: "Trader stall 14", note: "Left on a counter. Engraving on the back for verification.", value: 45000 },
-  { type: "lost", title: "Black backpack, laptop inside", category: "wallets", location: "University of Lagos", pickup: "University of Lagos, Main Gate security post", date: "2026-06-30", by: "Tunde B.", note: "Contains a 14-inch laptop and lecture notes. Front zip is broken.", reward: 30000, value: 400000 },
-  { type: "found", title: "Set of car documents", category: "documents", location: "Ojota, Lagos", pickup: "Ojota Motor Park, park manager's office", date: "2026-07-06", by: "Danladi M.", note: "Vehicle papers in a plastic folder. Name partly visible.", value: 0 },
-  { type: "returned", title: "Grey tabby cat", category: "pets", location: "Gwarinpa, Abuja", date: "2026-06-28", by: "Blessing E.", note: "Reunited with owner after collar tag was verified.", value: 0 },
-  { type: "found", title: "Prescription glasses", category: "other", location: "National Theatre, Lagos", pickup: "National Theatre, main entrance", date: "2026-07-05", by: "Usher team", note: "Thin gold frames in a hard black case.", value: 12000 },
-];
-
-const SEED_ITEMS = SEED.map((it, i) => ({
-  ...it,
-  id: `seed-${i}`,
-  ref: `LF-${2381 + i}`,
-  status: it.type === "returned" ? "returned" : "open",
-}));
 
 const NAIRA = (n) => "\u20A6" + (n || 0).toLocaleString("en-NG");
 
@@ -187,14 +169,6 @@ function LiveMap({ items }) {
   );
 }
 
-/* Deterministic demo contact number, revealed only after the access fee is paid. */
-const demoPhone = (seed) => {
-  let h = 0;
-  const s = String(seed);
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-  const n = ((h % 9000000) + 1000000).toString();
-  return "0803 " + n.slice(0, 3) + " " + n.slice(3);
-};
 
 /* ------------------------------------------------------------------ */
 /* Small UI pieces                                                     */
@@ -386,23 +360,51 @@ const emptyForm = {
   value: "",
   reward: "",
   securityQ: "",
-  image: "",
+  image: "",      // preview URL
+  imageBlob: null, // resized JPEG to upload
 };
 
-function ReportForm({ initialType, onCancel, onSubmit }) {
-  const [f, setF] = useState({ ...emptyForm, type: initialType });
+function ReportForm({ initialType, user, onCancel, onSubmit }) {
+  const [f, setF] = useState({ ...emptyForm, type: initialType, by: user?.name || "", contact: user?.email || "" });
   const [checks, setChecks] = useState({ accurate: false, security: false, fee: false, terms: false });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
   const set = (k) => (e) => setF((s) => ({ ...s, [k]: e.target ? e.target.value : e }));
-  const handleFile = (e) => {
+  const handleFile = async (e) => {
     const file = e.target.files && e.target.files[0];
+    e.target.value = "";
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => setF((s) => ({ ...s, image: reader.result }));
-    reader.readAsDataURL(file);
+    setError(null);
+    try {
+      const blob = await api.shrinkImage(file);
+      setF((s) => {
+        if (s.image) URL.revokeObjectURL(s.image);
+        return { ...s, image: URL.createObjectURL(blob), imageBlob: blob };
+      });
+    } catch (err) {
+      setError(err.message);
+    }
   };
+  const removePhoto = () =>
+    setF((s) => {
+      if (s.image) URL.revokeObjectURL(s.image);
+      return { ...s, image: "", imageBlob: null };
+    });
   const allChecked = Object.values(checks).every(Boolean);
-  const required = f.title && f.category && f.location && f.date && f.securityQ;
+  const required =
+    f.title.trim().length >= 3 && f.category && f.location.trim().length >= 2 && f.date &&
+    f.securityQ.trim().length >= 5 && f.contact.trim().length >= 3;
   const est = feeFor(Number(f.value));
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onSubmit(f);
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  };
 
   return (
     <div className="p-6 sm:p-8">
@@ -439,7 +441,7 @@ function ReportForm({ initialType, onCancel, onSubmit }) {
                 <img src={f.image} alt="Item preview" className="h-28 w-28 rounded-lg border border-slate-200 object-cover" />
                 <button
                   type="button"
-                  onClick={() => setF((s) => ({ ...s, image: "" }))}
+                  onClick={removePhoto}
                   aria-label="Remove photo"
                   className="absolute -right-2 -top-2 rounded-full bg-slate-800 p-1 text-white transition hover:bg-slate-700"
                 >
@@ -500,7 +502,7 @@ function ReportForm({ initialType, onCancel, onSubmit }) {
         <Field label="Your name">
           <input className={inputCls} value={f.by} onChange={set("by")} placeholder="Shown on the listing" />
         </Field>
-        <Field label="Contact" hint="Hidden until a claim passes verification.">
+        <Field label="Contact" hint="Only shared with a claimant you approve.">
           <div className="relative">
             <Lock className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input className={inputCls + " pl-9"} value={f.contact} onChange={set("contact")} placeholder="Phone or email" />
@@ -537,21 +539,16 @@ function ReportForm({ initialType, onCancel, onSubmit }) {
           Cancel
         </button>
         <button
-          disabled={!required || !allChecked}
-          onClick={() =>
-            onSubmit({
-              ...f,
-              value: Number(f.value) || 0,
-              reward: Number(f.reward) || 0,
-            })
-          }
+          disabled={!required || !allChecked || busy}
+          onClick={submit}
           className="inline-flex items-center justify-center gap-2 rounded-lg bg-teal-800 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-300 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          Post to the board <ArrowRight className="h-4 w-4" />
+          {busy ? "Posting…" : <>Post to the board <ArrowRight className="h-4 w-4" /></>}
         </button>
       </div>
+      {error && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
       {!required && (
-        <p className="mt-2 text-right text-xs text-slate-400">Fill the item, category, location, date and verification question to continue.</p>
+        <p className="mt-2 text-right text-xs text-slate-400">Fill the item, category, location, date, verification question and contact to continue.</p>
       )}
     </div>
   );
@@ -560,27 +557,319 @@ function ReportForm({ initialType, onCancel, onSubmit }) {
 /* ------------------------------------------------------------------ */
 /* Item detail + claim                                                 */
 /* ------------------------------------------------------------------ */
-function ItemDetail({ item, onClose, user, onRequireAuth, onHandover }) {
-  const cat = catMap[item.category] || catMap.other;
-  const { Icon } = cat;
-  const [step, setStep] = useState("view"); // view | claim | unlocked | handover
-  const [answer, setAnswer] = useState("");
-  const [ack, setAck] = useState({ id: false });
-  const [payRef, setPayRef] = useState(null);
-  const [pickupType, setPickupType] = useState("person"); // person | proxy
-  const [ownerIdFile, setOwnerIdFile] = useState("");
-  const [proxyIdFile, setProxyIdFile] = useState("");
+const btnPrimary =
+  "inline-flex items-center justify-center gap-2 rounded-lg bg-teal-800 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-300 disabled:cursor-not-allowed disabled:opacity-40";
+const btnSecondary =
+  "inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 px-5 py-2.5 text-sm font-medium text-slate-600 transition hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-teal-200 disabled:cursor-not-allowed disabled:opacity-40";
 
-  const handleIdFile = (e, setter) => {
-    const file = e.target.files && e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => setter(reader.result);
-    reader.readAsDataURL(file);
+function ErrorNote({ error }) {
+  return error ? <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null;
+}
+
+function HandoverProtocol() {
+  return (
+    <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
+      <p className="flex items-center gap-2 font-semibold text-amber-900">
+        <Shield className="h-4 w-4 flex-none" /> Handover protocol
+      </p>
+      <div className="mt-2 space-y-1 text-amber-800">
+        <p className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 flex-none text-amber-600" /> <span>Meet in a public, busy place: the pickup spot, a security desk or a police station.</span></p>
+        <p className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 flex-none text-amber-600" /> <span><strong>In person:</strong> the owner shows a valid NIN slip or passport that matches their name.</span></p>
+        <p className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 flex-none text-amber-600" /> <span><strong>By proxy:</strong> the proxy shows their own ID <em>and</em> the owner's ID.</span></p>
+        <p className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 flex-none text-amber-600" /> <span>Never send money before seeing the item. FoundIt staff will never ask you for a transfer.</span></p>
+      </div>
+    </div>
+  );
+}
+
+/* What a signed-in visitor sees: start a claim, then follow its status. */
+function ClaimPanel({ item, user }) {
+  const lostItem = item.type === "lost";
+  const [loading, setLoading] = useState(true);
+  const [claim, setClaim] = useState(null);
+  const [contact, setContact] = useState(null);
+  const [question, setQuestion] = useState(null);
+  const [step, setStep] = useState("idle"); // idle | form
+  const [answer, setAnswer] = useState("");
+  const [myContact, setMyContact] = useState(user.email || "");
+  const [ack, setAck] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const c = await api.getMyClaim(item.id, user.id);
+        if (!live) return;
+        setClaim(c);
+        if (c?.status === "approved") {
+          const ct = await api.getItemContact(item.id);
+          if (live) setContact(ct);
+        }
+      } catch (err) {
+        if (live) setError(err.message);
+      } finally {
+        if (live) setLoading(false);
+      }
+    })();
+    return () => { live = false; };
+  }, [item.id, user.id]);
+
+  const start = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setQuestion(await api.getVerificationQuestion(item.id));
+      setStep("form");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const est = feeFor(item.value);
-  const canSubmit = answer.trim().length > 3 && ack.id;
+  const send = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setClaim(await api.submitClaim(item.id, { answer, name: user.name, contact: myContact }));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const withdraw = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.withdrawClaim(claim.id);
+      setClaim(null);
+      setStep("idle");
+      setAnswer("");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loading) return <p className="mt-6 text-sm text-slate-400">Loading…</p>;
+
+  if (claim?.status === "pending")
+    return (
+      <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm">
+        <p className="font-semibold text-amber-900">Claim sent: waiting for the reporter</p>
+        <p className="mt-1 text-amber-800">
+          The reporter will compare your answer with what they know about the item. If they approve it,
+          their contact and the pickup spot appear here.
+        </p>
+        <button disabled={busy} onClick={withdraw} className={btnSecondary + " mt-4 bg-white"}>Withdraw claim</button>
+        <ErrorNote error={error} />
+      </div>
+    );
+
+  if (claim?.status === "rejected")
+    return (
+      <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm text-slate-600">
+        <p className="font-semibold text-slate-700">The reporter didn't approve this claim</p>
+        <p className="mt-1">Your answer didn't match what they know about the item.</p>
+      </div>
+    );
+
+  if (claim?.status === "approved")
+    return (
+      <div className="mt-6 rounded-xl border border-emerald-200 bg-emerald-50 p-5">
+        <div className="text-center">
+          <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-600" />
+          <p className="mt-2 font-serif text-lg font-semibold text-slate-800">Claim approved</p>
+          <p className="mt-1 text-sm text-slate-600">Contact the reporter below and arrange a safe handover.</p>
+        </div>
+        <div className="mt-4 rounded-lg border border-slate-200 bg-white p-4 text-sm">
+          <p className="text-xs uppercase tracking-wide text-slate-400">Reporter</p>
+          <p className="mt-0.5 font-medium text-slate-800">{item.by || "FoundIt member"}</p>
+          <p className="mt-2 text-xs uppercase tracking-wide text-slate-400">Contact</p>
+          <p className="mt-0.5 font-mono text-slate-800">{contact || "Unavailable"}</p>
+          {item.pickup && (
+            <>
+              <p className="mt-3 text-xs uppercase tracking-wide text-slate-400">Pickup / Handover spot</p>
+              <p className="mt-0.5 flex items-start gap-1.5 font-medium text-teal-800">
+                <MapPin className="mt-0.5 h-4 w-4 flex-none text-teal-600" />{item.pickup}
+              </p>
+            </>
+          )}
+        </div>
+        <HandoverProtocol />
+        <ErrorNote error={error} />
+      </div>
+    );
+
+  if (step === "idle")
+    return (
+      <>
+        <button disabled={busy} onClick={start} className={btnPrimary + " mt-5 w-full py-3"}>
+          {lostItem ? "I found this item" : "This is mine: start a claim"} <ArrowRight className="h-4 w-4" />
+        </button>
+        <ErrorNote error={error} />
+      </>
+    );
+
+  return (
+    <div className="mt-6">
+      <p className="flex items-center gap-2 font-serif text-lg font-semibold text-slate-800"><Shield className="h-5 w-5 text-teal-700" /> Verification</p>
+      <p className="mt-1 text-sm text-slate-500">
+        {lostItem
+          ? "Answer the owner's question to show you really have the item. Only the owner sees your answer."
+          : "Answer the finder's question to show the item is yours. Only the finder sees your answer."}
+      </p>
+      <div className="mt-4 rounded-lg border border-teal-100 bg-teal-50 p-3 text-sm">
+        <p className="text-xs uppercase tracking-wide text-teal-600">Their question</p>
+        <p className="mt-1 font-medium text-slate-800">{question || "The reporter didn't set a question. Describe a detail only you would know."}</p>
+      </div>
+      <div className="mt-4 grid gap-4">
+        <Field label="Your answer">
+          <textarea rows={3} className={inputCls} value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Be specific: marks, contents, engravings, lock-screen photo…" />
+        </Field>
+        <Field label="Your contact (optional)" hint="Shown only to the reporter, so they can reach you.">
+          <input className={inputCls} value={myContact} onChange={(e) => setMyContact(e.target.value)} placeholder="Phone or email" />
+        </Field>
+      </div>
+      <div className="mt-4">
+        <Check1 checked={ack} onChange={setAck}>
+          I will present a valid ID at a safe, public handover point before the item is released.
+        </Check1>
+      </div>
+      <div className="mt-3 flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
+        <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" />
+        High-value items and official documents may require reporting to the police before release, in line with local law.
+      </div>
+      <ErrorNote error={error} />
+      <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+        <button onClick={() => setStep("idle")} className={btnSecondary}>Back</button>
+        <button disabled={answer.trim().length < 4 || !ack || busy} onClick={send} className={btnPrimary}>
+          {busy ? "Sending…" : <>Send claim <ArrowRight className="h-4 w-4" /></>}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const CLAIM_BADGE = {
+  pending: "border-amber-300 bg-amber-50 text-amber-700",
+  approved: "border-emerald-300 bg-emerald-50 text-emerald-700",
+  rejected: "border-slate-300 bg-slate-100 text-slate-500",
+};
+
+/* What the reporter sees on their own listing: review claims, then close the ticket. */
+function OwnerPanel({ item, onReturned }) {
+  const [claims, setClaims] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [confirmClose, setConfirmClose] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    api.getClaimsForItem(item.id)
+      .then((c) => live && setClaims(c))
+      .catch((err) => live && setError(err.message));
+    return () => { live = false; };
+  }, [item.id]);
+
+  const decide = async (claim, approve) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api.decideClaim(claim.id, approve);
+      setClaims((cs) => cs.map((c) => (c.id === updated.id ? updated : c)));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const close = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onReturned(await api.markReturned(item.id));
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-6">
+      <p className="flex items-center gap-2 font-serif text-lg font-semibold text-slate-800">
+        <Shield className="h-5 w-5 text-teal-700" /> Your listing: claims
+      </p>
+      <p className="mt-1 text-sm text-slate-500">
+        Compare each answer with what you know about the item. Approving a claim shares your contact with that person.
+      </p>
+
+      {claims === null && !error ? (
+        <p className="mt-4 text-sm text-slate-400">Loading claims…</p>
+      ) : claims && claims.length === 0 ? (
+        <p className="mt-4 rounded-lg border border-dashed border-slate-300 p-4 text-center text-sm text-slate-500">No claims yet. Check back here.</p>
+      ) : (
+        <div className="mt-4 grid gap-3">
+          {(claims || []).map((c) => (
+            <div key={c.id} className="rounded-xl border border-slate-200 p-4 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-medium text-slate-800">{c.claimant_name || "FoundIt member"}</p>
+                <span className={"rounded-md border px-2 py-0.5 font-mono text-xs uppercase tracking-widest " + CLAIM_BADGE[c.status]}>{c.status}</span>
+              </div>
+              <p className="mt-1 text-xs text-slate-400">{new Date(c.created_at).toLocaleString("en-NG")}</p>
+              <p className="mt-2 whitespace-pre-wrap text-slate-700">{c.answer}</p>
+              {c.claimant_contact && (
+                <p className="mt-2 text-xs text-slate-500">Contact: <span className="font-mono text-slate-700">{c.claimant_contact}</span></p>
+              )}
+              {c.status === "pending" && (
+                <div className="mt-3 flex gap-2">
+                  <button disabled={busy} onClick={() => decide(c, true)} className={btnPrimary + " px-4 py-2"}>
+                    <Check className="h-4 w-4" /> Approve
+                  </button>
+                  <button disabled={busy} onClick={() => decide(c, false)} className={btnSecondary + " px-4 py-2"}>
+                    <X className="h-4 w-4" /> Reject
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      <HandoverProtocol />
+
+      <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
+        {confirmClose ? (
+          <>
+            <p className="font-medium text-slate-700">Close this ticket? It will move to Returned and stop taking claims.</p>
+            <div className="mt-3 flex gap-2">
+              <button disabled={busy} onClick={close} className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-600 disabled:opacity-40">
+                <CheckCircle2 className="h-4 w-4" /> Yes, item returned
+              </button>
+              <button disabled={busy} onClick={() => setConfirmClose(false)} className={btnSecondary + " px-4 py-2"}>Cancel</button>
+            </div>
+          </>
+        ) : (
+          <button onClick={() => setConfirmClose(true)} className="inline-flex items-center gap-2 font-medium text-emerald-700 hover:underline">
+            <CheckCircle2 className="h-4 w-4" /> Item handed over? Mark as returned
+          </button>
+        )}
+      </div>
+      <ErrorNote error={error} />
+    </div>
+  );
+}
+
+function ItemDetail({ item, onClose, user, onRequireAuth, onReturned }) {
+  const cat = catMap[item.category] || catMap.other;
+  const { Icon } = cat;
+  const isOwner = !!user && user.id === item.ownerId;
 
   return (
     <Modal onClose={onClose} wide>
@@ -613,8 +902,8 @@ function ItemDetail({ item, onClose, user, onRequireAuth, onHandover }) {
           </div>
         </div>
 
-        <p className="mt-4 text-sm leading-relaxed text-slate-600">{item.note}</p>
-        <p className="mt-3 text-sm text-slate-500">Reported by <span className="font-medium text-slate-700">{item.by || "Anonymous"}</span>. Contact is protected until a claim is verified.</p>
+        {item.note && <p className="mt-4 whitespace-pre-wrap text-sm leading-relaxed text-slate-600">{item.note}</p>}
+        <p className="mt-3 text-sm text-slate-500">Reported by <span className="font-medium text-slate-700">{item.by || "Anonymous"}</span>. Contact is shared only after the reporter approves a claim.</p>
         {item.reward ? (
           <div className="mt-3 inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-1 text-sm font-medium text-amber-700">
             <HandHeart className="h-4 w-4" /> Reward offered: {NAIRA(item.reward)}
@@ -623,177 +912,16 @@ function ItemDetail({ item, onClose, user, onRequireAuth, onHandover }) {
 
         {item.status === "returned" ? (
           <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
-            <p className="flex items-center gap-2 font-medium text-slate-700"><CheckCircle2 className="h-4 w-4 text-emerald-600" /> This case is closed — the item has been returned to its owner.</p>
+            <p className="flex items-center gap-2 font-medium text-slate-700"><CheckCircle2 className="h-4 w-4 text-emerald-600" /> This case is closed: the item has been returned to its owner.</p>
           </div>
-        ) : step === "view" ? (
-          <>
-            {user ? (
-              <button
-                onClick={() => setStep("claim")}
-                className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-teal-800 px-5 py-3 text-sm font-semibold text-white transition hover:bg-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-300"
-              >
-                {item.type === "lost" ? "I found this item" : "This is mine — start a claim"} <ArrowRight className="h-4 w-4" />
-              </button>
-            ) : (
-              <button
-                onClick={onRequireAuth}
-                className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-teal-800 px-5 py-3 text-sm font-semibold text-white transition hover:bg-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-300"
-              >
-                <Lock className="h-4 w-4" /> Sign in to claim
-              </button>
-            )}
-          </>
-        ) : step === "claim" ? (
-          <div className="mt-6">
-            <p className="flex items-center gap-2 font-serif text-lg font-semibold text-slate-800"><Shield className="h-5 w-5 text-teal-700" /> Verification</p>
-            <p className="mt-1 text-sm text-slate-500">Answer the reporter's verification question. Your answer goes only to the reporter for matching — never posted publicly.</p>
-            <div className="mt-4">
-              <Field label="Prove ownership" hint="Describe a unique identifier only the owner would know.">
-                <textarea rows={3} className={inputCls} value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="e.g. The lock-screen is a photo of a red car; there's an ink stain inside the flap." />
-              </Field>
-            </div>
-            <div className="mt-4 grid gap-2">
-              <Check1 checked={ack.id} onChange={(v) => setAck((s) => ({ ...s, id: v }))}>
-                I will present a valid ID at a safe, verified handover point before the item is released.
-              </Check1>
-            </div>
-            <div className="mt-3 flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
-              <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" />
-              High-value items and official documents may require reporting to the police before release, in line with local law.
-            </div>
-            <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-              <button onClick={() => setStep("view")} className="rounded-lg border border-slate-300 px-5 py-2.5 text-sm font-medium text-slate-600 transition hover:bg-slate-50">Back</button>
-              <button
-                disabled={!canSubmit}
-                onClick={() => setStep("unlocked")}
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-teal-800 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Verify &amp; unlock <ArrowRight className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-        ) : step === "handover" ? (
-          <div className="mt-6">
-            <p className="flex items-center gap-2 font-serif text-lg font-semibold text-slate-800">
-              <CheckCircle2 className="h-5 w-5 text-teal-700" /> Confirm handover
-            </p>
-            <p className="mt-1 text-sm text-slate-500">Upload the ID(s) presented at pickup. This completes the return and closes the ticket.</p>
-
-            <div className="mt-4">
-              <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">Pickup type</p>
-              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1">
-                {[["person", "In person"], ["proxy", "By proxy"]].map(([id, label]) => (
-                  <button
-                    key={id}
-                    onClick={() => { setPickupType(id); setProxyIdFile(""); }}
-                    className={
-                      "rounded-md px-4 py-1.5 text-sm font-medium transition " +
-                      (pickupType === id ? "bg-white text-teal-800 shadow-sm" : "text-slate-500 hover:text-slate-700")
-                    }
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-              {pickupType === "person"
-                ? "Upload the owner's NIN slip or passport photo page as presented at collection."
-                : "Upload both the original owner's NIN/passport AND the proxy's NIN/passport."}
-            </div>
-
-            <div className="mt-4 grid gap-4">
-              <div>
-                <p className="mb-1.5 text-sm font-medium text-slate-700">
-                  {pickupType === "person" ? "Owner's NIN / Passport" : "Original owner's NIN / Passport"}
-                </p>
-                {ownerIdFile ? (
-                  <div className="relative inline-block">
-                    <img src={ownerIdFile} alt="Owner ID" className="h-28 w-48 rounded-lg border border-slate-200 object-cover" />
-                    <button type="button" onClick={() => setOwnerIdFile("")} aria-label="Remove" className="absolute -right-2 -top-2 rounded-full bg-slate-800 p-1 text-white hover:bg-slate-700">
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                ) : (
-                  <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-sm text-slate-500 transition hover:border-teal-400 hover:text-teal-700">
-                    <ImagePlus className="h-5 w-5" /> Upload ID photo
-                    <input type="file" accept="image/*" className="hidden" onChange={(e) => handleIdFile(e, setOwnerIdFile)} />
-                  </label>
-                )}
-              </div>
-
-              {pickupType === "proxy" && (
-                <div>
-                  <p className="mb-1.5 text-sm font-medium text-slate-700">Proxy's NIN / Passport</p>
-                  {proxyIdFile ? (
-                    <div className="relative inline-block">
-                      <img src={proxyIdFile} alt="Proxy ID" className="h-28 w-48 rounded-lg border border-slate-200 object-cover" />
-                      <button type="button" onClick={() => setProxyIdFile("")} aria-label="Remove" className="absolute -right-2 -top-2 rounded-full bg-slate-800 p-1 text-white hover:bg-slate-700">
-                        <X className="h-3 w-3" />
-                      </button>
-                    </div>
-                  ) : (
-                    <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-sm text-slate-500 transition hover:border-teal-400 hover:text-teal-700">
-                      <ImagePlus className="h-5 w-5" /> Upload ID photo
-                      <input type="file" accept="image/*" className="hidden" onChange={(e) => handleIdFile(e, setProxyIdFile)} />
-                    </label>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-              <button onClick={() => setStep("unlocked")} className="rounded-lg border border-slate-300 px-5 py-2.5 text-sm font-medium text-slate-600 transition hover:bg-slate-50">Back</button>
-              <button
-                disabled={false}
-                onClick={() => onHandover(item.id)}
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <CheckCircle2 className="h-4 w-4" /> Confirm handover &amp; close ticket
-              </button>
-            </div>
-          </div>
+        ) : !user ? (
+          <button onClick={onRequireAuth} className={btnPrimary + " mt-5 w-full py-3"}>
+            <Lock className="h-4 w-4" /> Sign in to claim
+          </button>
+        ) : isOwner ? (
+          <OwnerPanel item={item} onReturned={onReturned} />
         ) : (
-          <div className="mt-6 rounded-xl border border-emerald-200 bg-emerald-50 p-5">
-            <div className="text-center">
-              <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-600" />
-              <p className="mt-2 font-serif text-lg font-semibold text-slate-800">Finder unlocked</p>
-              <p className="mt-1 text-sm text-slate-600">Ownership verified. Contact the finder below and arrange a safe handover.</p>
-            </div>
-            <div className="mt-4 rounded-lg border border-slate-200 bg-white p-4 text-sm">
-              <p className="text-xs uppercase tracking-wide text-slate-400">Finder / Reporter</p>
-              <p className="mt-0.5 font-medium text-slate-800">{item.by || "FoundIt member"}</p>
-              <p className="mt-2 text-xs uppercase tracking-wide text-slate-400">Contact</p>
-              <p className="mt-0.5 font-mono text-slate-800">{item.contact || demoPhone(item.id)}</p>
-              {item.pickup && (
-                <>
-                  <p className="mt-3 text-xs uppercase tracking-wide text-slate-400">Pickup / Handover spot</p>
-                  <p className="mt-0.5 flex items-start gap-1.5 font-medium text-teal-800">
-                    <MapPin className="mt-0.5 h-4 w-4 flex-none text-teal-600" />{item.pickup}
-                  </p>
-                </>
-              )}
-            </div>
-
-            {/* Handover protocol notice */}
-            <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
-              <p className="flex items-center gap-2 font-semibold text-amber-900">
-                <Shield className="h-4 w-4 flex-none" /> Handover protocol
-              </p>
-              <div className="mt-2 space-y-1 text-amber-800">
-                <p className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 flex-none text-amber-600" /> <span><strong>In person:</strong> the owner presents a valid NIN or passport to the finder at pickup.</span></p>
-                <p className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 flex-none text-amber-600" /> <span><strong>By proxy:</strong> the proxy presents their own NIN/passport <em>and</em> the original owner's NIN/passport.</span></p>
-                <p className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 flex-none text-amber-600" /> The finder uploads the ID(s) on the platform to confirm the handover.</p>
-              </div>
-              <button
-                onClick={() => setStep("handover")}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-300"
-              >
-                Proceed to handover confirmation <ArrowRight className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
+          <ClaimPanel item={item} user={user} />
         )}
       </div>
     </Modal>
@@ -1217,9 +1345,10 @@ function ResetPasswordModal({ onClose }) {
 /* Main app                                                            */
 /* ------------------------------------------------------------------ */
 export default function App() {
-  const [items, setItems] = useState(SEED_ITEMS);
-  const [query, setQuery] = useState("");
-  const [type, setType] = useState("all"); // all | lost | found
+  const [items, setItems] = useState([]);
+  const [loadState, setLoadState] = useState("loading"); // loading | ready | error
+  const [query, setQuery] = useState(() => new URLSearchParams(window.location.search).get("q") || "");
+  const [type, setType] = useState("all"); // all | lost | found | returned | mine
   const [cat, setCat] = useState("all");
   const [sort, setSort] = useState("newest");
   const [location, setLocation] = useState("");
@@ -1266,6 +1395,21 @@ export default function App() {
     return () => subscription.unsubscribe();
   }, []);
 
+  const loadItems = async () => {
+    setLoadState("loading");
+    try {
+      setItems(await api.fetchItems());
+      setLoadState("ready");
+    } catch (err) {
+      console.error(err);
+      setLoadState("error");
+    }
+  };
+  useEffect(() => { loadItems(); }, []);
+
+  // Leaving "Mine" makes no sense once signed out.
+  useEffect(() => { if (!user && type === "mine") setType("all"); }, [user, type]);
+
   // 30-minute sliding inactivity session
   useEffect(() => {
     if (!user) return;
@@ -1308,21 +1452,17 @@ export default function App() {
       lost: open.filter((i) => i.type === "lost").length,
       found: open.filter((i) => i.type === "found").length,
       returned: items.filter((i) => i.status === "returned").length,
+      mine: user ? items.filter((i) => i.ownerId === user.id).length : 0,
     };
-  }, [items]);
+  }, [items, user]);
 
   const locations = useMemo(
     () => Array.from(new Set(items.map((i) => i.location))).sort(),
     [items]
   );
 
-  // Relative time presets are anchored to the most recent ticket so the board
-  // always surfaces its data regardless of the real calendar date.
-  const refDate = useMemo(() => {
-    const max = items.reduce((m, i) => (i.date > m ? i.date : m), "0000-00-00");
-    const today = new Date().toISOString().slice(0, 10);
-    return max > today ? max : today;
-  }, [items]);
+  // Relative time presets count back from today's local date (YYYY-MM-DD).
+  const refDate = new Date().toLocaleDateString("en-CA");
 
   const shiftDays = (iso, n) => {
     const d = new Date(iso + "T00:00:00");
@@ -1349,7 +1489,9 @@ export default function App() {
     else if (when === "custom") { from = dateFrom; to = dateTo; }
 
     let list = items.filter((i) => {
-      if (type === "returned") {
+      if (type === "mine") {
+        if (!user || i.ownerId !== user.id) return false;
+      } else if (type === "returned") {
         if (i.status !== "returned") return false;
       } else {
         if (i.status === "returned") return false;
@@ -1371,29 +1513,22 @@ export default function App() {
       return sort === "newest" ? -cmp : cmp;
     });
     return list;
-  }, [items, type, cat, query, sort, location, when, dateFrom, dateTo, refDate]);
+  }, [items, user, type, cat, query, sort, location, when, dateFrom, dateTo, refDate]);
 
-  const handleHandover = (id) => {
-    const ref = items.find((i) => i.id === id)?.ref;
-    setItems((s) => s.map((it) => it.id === id ? { ...it, status: "returned" } : it));
+  const handleReturned = (updated) => {
+    setItems((s) => s.map((it) => (it.id === updated.id ? updated : it)));
     setSelected(null);
-    setToast({ ref, type: "returned" });
+    setToast({ ref: updated.ref, type: "returned" });
     setTimeout(() => setToast(null), 5000);
   };
 
-  const addItem = (f) => {
-    const ref = `LF-${2381 + items.length + Math.floor(Math.random() * 40)}`;
-    const item = {
-      ...f,
-      id: "u-" + Date.now(),
-      ref,
-      status: "open",
-      by: f.by || (user ? user.name : "Anonymous"),
-      contact: f.contact || (user ? user.email : ""),
-    };
+  // Throws on failure so the report form can show the error and stay open.
+  const addItem = async (f) => {
+    const item = await api.createListing(f, user.id);
+    const ref = item.ref;
     setItems((s) => [item, ...s]);
     setReport(null);
-    setType(f.type);
+    setType("mine");
     setCat("all");
     setLocation("");
     setWhen("any");
@@ -1521,6 +1656,7 @@ export default function App() {
               { id: "lost", label: "Lost", n: counts.lost },
               { id: "found", label: "Found", n: counts.found },
               { id: "returned", label: "Returned", n: counts.returned },
+              ...(user ? [{ id: "mine", label: "My listings", n: counts.mine }] : []),
             ].map((t) => (
               <button
                 key={t.id}
@@ -1684,11 +1820,29 @@ export default function App() {
           </p>
         </div>
 
-        {visible.length === 0 ? (
+        {loadState === "loading" ? (
+          <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-400">Loading the board…</div>
+        ) : loadState === "error" ? (
+          <div className="rounded-2xl border border-red-200 bg-white p-12 text-center">
+            <AlertTriangle className="mx-auto h-10 w-10 text-red-300" />
+            <p className="mt-3 font-serif text-lg font-semibold text-slate-700">Couldn't load the board</p>
+            <p className="mt-1 text-sm text-slate-500">Check your connection and try again.</p>
+            <button
+              onClick={loadItems}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-teal-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-teal-700"
+            >
+              Try again
+            </button>
+          </div>
+        ) : visible.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
             <Package className="mx-auto h-10 w-10 text-slate-300" />
-            <p className="mt-3 font-serif text-lg font-semibold text-slate-700">Nothing matches yet</p>
-            <p className="mt-1 text-sm text-slate-500">Try clearing the filters, or file a report to start a new ticket.</p>
+            <p className="mt-3 font-serif text-lg font-semibold text-slate-700">
+              {items.length === 0 ? "The board is empty" : type === "mine" ? "You haven't posted anything yet" : "Nothing matches yet"}
+            </p>
+            <p className="mt-1 text-sm text-slate-500">
+              {items.length === 0 ? "Be the first: report something you lost or found." : "Try clearing the filters, or file a report to start a new ticket."}
+            </p>
             <button
               onClick={() => openReport("lost")}
               className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-teal-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-teal-700"
@@ -1721,13 +1875,13 @@ export default function App() {
           onClose={() => setSelected(null)}
           user={user}
           onRequireAuth={() => { setAuthIntent("claim"); setAuth("signin"); }}
-          onHandover={handleHandover}
+          onReturned={handleReturned}
         />
       )}
       {showConditions && <Conditions onClose={() => setShowConditions(false)} />}
       {report && (
         <Modal onClose={() => setReport(null)} wide>
-          <ReportForm initialType={report} onCancel={() => setReport(null)} onSubmit={addItem} />
+          <ReportForm initialType={report} user={user} onCancel={() => setReport(null)} onSubmit={addItem} />
         </Modal>
       )}
       {auth && (
