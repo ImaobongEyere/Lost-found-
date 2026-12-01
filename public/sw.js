@@ -1,4 +1,5 @@
-const CACHE = 'foundit-v1';
+// Bump CACHE whenever this file's caching rules change; old caches are deleted on activate.
+const CACHE = 'foundit-v2';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/'])));
@@ -15,16 +16,44 @@ self.addEventListener('activate', (e) => {
 });
 
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET') return;
-  e.respondWith(
-    caches.match(e.request).then(
-      (cached) =>
-        cached ||
-        fetch(e.request).then((res) => {
-          const clone = res.clone();
-          caches.open(CACHE).then((c) => c.put(e.request, clone));
+  const req = e.request;
+  if (req.method !== 'GET') return;
+
+  const url = new URL(req.url);
+  // Leave cross-origin requests (Supabase, map tiles, CDNs, Paystack) to the browser.
+  if (url.origin !== self.location.origin) return;
+
+  // Pages: network first so new deploys show up; fall back to the cached shell offline.
+  if (req.mode === 'navigate') {
+    e.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res.ok) {
+            const clone = res.clone();
+            caches.open(CACHE).then((c) => c.put('/', clone));
+          }
           return res;
         })
-    )
-  );
+        .catch(() => caches.match('/'))
+    );
+    return;
+  }
+
+  // Vite's hashed build assets never change, so cache-first is safe for them.
+  if (url.pathname.startsWith('/assets/')) {
+    e.respondWith(
+      caches.match(req).then(
+        (cached) =>
+          cached ||
+          fetch(req).then((res) => {
+            if (res.ok) {
+              const clone = res.clone();
+              caches.open(CACHE).then((c) => c.put(req, clone));
+            }
+            return res;
+          })
+      )
+    );
+  }
+  // Everything else (manifest, icons, robots, sitemap) goes straight to the network.
 });

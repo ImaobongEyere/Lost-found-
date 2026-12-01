@@ -94,6 +94,12 @@ const approxCoords = (location) => {
   return null;
 };
 
+/* Escape user-supplied text before it goes into Leaflet popup HTML. */
+const escapeHtml = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[c]);
+
 function LiveMap({ items }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
@@ -133,8 +139,8 @@ function LiveMap({ items }) {
         })
           .addTo(mapRef.current)
           .bindPopup(
-            `<strong style="font-size:13px">${item.title}</strong><br>` +
-            `<span style="font-size:11px;color:#64748b">📍 ${item.location}</span>`
+            `<strong style="font-size:13px">${escapeHtml(item.title)}</strong><br>` +
+            `<span style="font-size:11px;color:#64748b">📍 ${escapeHtml(item.location)}</span>`
           );
         markersRef.current.push(m);
       }
@@ -148,8 +154,8 @@ function LiveMap({ items }) {
             .addTo(mapRef.current)
             .bindPopup(
               `<strong style="font-size:13px">Pickup point</strong><br>` +
-              `<span style="font-size:11px;color:#1e40af">🤝 ${item.pickup}</span><br>` +
-              `<span style="font-size:11px;color:#64748b">${item.title}</span>`
+              `<span style="font-size:11px;color:#1e40af">🤝 ${escapeHtml(item.pickup)}</span><br>` +
+              `<span style="font-size:11px;color:#64748b">${escapeHtml(item.title)}</span>`
             );
           markersRef.current.push(p);
         }
