@@ -17,7 +17,6 @@ const fromRow = (r) => ({
   title: r.title,
   category: r.category,
   location: r.location,
-  pickup: r.pickup || "",
   date: r.date,
   by: r.reporter_name || "",
   note: r.note || "",
@@ -25,6 +24,9 @@ const fromRow = (r) => ({
   reward: r.reward,
   image: photoUrl(r.image_path),
   imagePath: r.image_path,
+  // Map position chosen by the reporter (rounded to ~100 m by the database); null for older listings.
+  lat: r.lat ?? null,
+  lng: r.lng ?? null,
 });
 
 const fail = (error, fallback) => {
@@ -95,6 +97,8 @@ export async function createListing(form, userId) {
     p_image_path: imagePath,
     p_contact: form.contact.trim(),
     p_verification_question: form.securityQ.trim(),
+    p_lat: form.lat ?? null,
+    p_lng: form.lng ?? null,
   });
   if (error) {
     if (imagePath) await supabase.storage.from(BUCKET).remove([imagePath]);
@@ -157,14 +161,44 @@ export async function decideClaim(claimId, approve) {
 }
 
 // Reporter's contact; null unless the caller is the reporter or an approved claimant.
-export async function getItemContact(itemId) {
-  const { data, error } = await supabase.rpc("get_item_contact", { p_item_id: itemId });
+// Reporter's contact and pickup spot: { contact, pickup }, or null unless the caller is the
+// reporter or a claimant the reporter approved.
+export async function getHandoverDetails(itemId) {
+  const { data, error } = await supabase.rpc("get_handover_details", { p_item_id: itemId });
   if (error) fail(error, "Could not load the contact.");
-  return data;
+  return data?.[0] || null;
 }
 
 export async function markReturned(itemId) {
   const { data, error } = await supabase.rpc("mark_returned", { p_item_id: itemId });
   if (error) fail(error, "Could not close the ticket.");
   return fromRow(data);
+}
+
+/* ---------------------------------------------------------------- place search */
+
+// Free place search from OpenStreetMap data via Photon (photon.komoot.io), limited to Nigeria.
+// Used only while a reporter types a location, debounced by the caller (fair-use public service).
+const NIGERIA_BBOX = "2.6,4.2,14.7,13.95"; // min lon, min lat, max lon, max lat
+const PHOTON_URL = "https://photon.komoot.io/api/";
+
+export async function searchPlaces(query, signal) {
+  const q = query.trim();
+  if (q.length < 3) return [];
+  const url = `${PHOTON_URL}?q=${encodeURIComponent(q)}&limit=6&lang=en&bbox=${NIGERIA_BBOX}`;
+  const res = await fetch(url, { signal });
+  if (!res.ok) throw new Error("Place search is unavailable right now. Type the place and drop the pin by hand.");
+  const json = await res.json();
+  const seen = new Set();
+  return (json.features || [])
+    .map((f) => {
+      const p = f.properties || {};
+      const [lng, lat] = f.geometry?.coordinates || [];
+      const area = [p.district || p.locality, p.city || p.county, p.state]
+        .filter((x, i, a) => x && x !== p.name && a.indexOf(x) === i);
+      const name = p.name || [p.housenumber, p.street].filter(Boolean).join(" ") || area.shift() || "";
+      return { name, area: area.join(", "), label: [name, ...area].join(", "), lat, lng };
+    })
+    .filter((r) => r.name && Number.isFinite(r.lat) && Number.isFinite(r.lng))
+    .filter((r) => (seen.has(r.label) ? false : seen.add(r.label)));
 }

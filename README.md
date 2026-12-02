@@ -15,6 +15,13 @@ photo storage. Icons by lucide-react; map by Leaflet + OpenStreetMap.
 - **Report an item**: a guided form for lost or found items with an optional
   photo. Photos are resized and re-encoded in the browser before upload, which
   also strips EXIF data such as GPS location.
+- **Map**: when posting, the reporter searches for the place (free OpenStreetMap
+  search via [Photon](https://photon.komoot.io), limited to Nigeria) and can drag
+  the pin or tap the map to adjust it. Pins are stored rounded to about 100 m.
+  The board map follows the current search and filters, groups nearby pins,
+  opens a listing when its pin is tapped, and has a **Near me** button. Older
+  listings without a pin fall back to an approximate spot for about 24 known
+  place names.
 - **Accounts**: email + password via Supabase Auth, required to post or claim.
 - **Verified claims**:
   1. A signed-in user opens a listing and answers the reporter's verification question.
@@ -24,13 +31,12 @@ photo storage. Icons by lucide-react; map by Leaflet + OpenStreetMap.
 
 ## How data is protected
 
-All rules are enforced in the database, not the browser
-(`supabase/migrations/0001_listings.sql`):
+All rules are enforced in the database, not the browser (`supabase/migrations/`):
 
 | Data | Who can see it |
 |---|---|
-| Listing (title, place, date, photo…) | Everyone |
-| Reporter's contact | The reporter, and claimants the reporter approved |
+| Listing (title, place, map pin, date, photo…) | Everyone |
+| Reporter's contact and pickup spot | The reporter, and claimants the reporter approved |
 | Verification question | Signed-in users who open a claim on an open listing |
 | A claim (answer, claimant contact) | The claimant and the reporter |
 
@@ -44,7 +50,9 @@ claim, or mark someone else's item returned.
    new project and update the two `VITE_SUPABASE_*` values below.
 2. **Create the tables.** Go to **SQL Editor → New query**, paste the whole of
    `supabase/migrations/0001_listings.sql` and click **Run**. Then do the same with
-   `supabase/migrations/0002_item_photos.sql` (creates the photo bucket).
+   `supabase/migrations/0002_item_photos.sql` (creates the photo bucket), and then
+   `supabase/migrations/0003_map_coordinates.sql` (map pins; makes the pickup spot private).
+   Run each file once, in order.
 3. **Auth redirect.** Under **Authentication → URL Configuration**, set the Site URL
    to your live address and add `http://localhost:5173` to the redirect URLs, so
    confirmation and password-reset links work.
@@ -99,4 +107,7 @@ reclaim-desk/
   Paystack is installed but not wired up.
 - **Moderation and abuse limits**: no report-a-listing button, admin view or
   rate limiting yet.
-- **Map coverage**: pins only appear for about 24 known place names.
+- **Map limits**: place search and map tiles use free public OpenStreetMap services
+  with fair-use limits. If traffic grows, switch tiles to a provider with a free key
+  (e.g. MapTiler) and search to a paid geocoder (e.g. Google Places) in
+  `src/api.js` / `addBaseLayer` in `src/App.jsx`.

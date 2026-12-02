@@ -7,7 +7,7 @@ import {
   Search, MapPin, CalendarDays, Shield, Scale, Receipt, Plus, X, Check,
   ChevronDown, Package, Smartphone, CreditCard, KeyRound, Dog, Gem, Shirt,
   Wallet, Banknote, FileText, ArrowRight, CheckCircle2, AlertTriangle,
-  Lock, SlidersHorizontal, Stamp, HandHeart, ImagePlus,
+  Lock, SlidersHorizontal, Stamp, HandHeart, ImagePlus, LocateFixed,
 } from "lucide-react";
 
 /* ------------------------------------------------------------------ */
@@ -82,89 +82,329 @@ const escapeHtml = (s) =>
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[c]);
 
-function LiveMap({ items }) {
+/* Shared map setup: OpenStreetMap tiles with the required attribution. */
+const NIGERIA_CENTER = [9.08, 8.68];
+const LAGOS_CENTER = [6.5244, 3.3792];
+const PIN_COLORS = { lost: "#f59e0b", found: "#0f766e", returned: "#64748b" };
+
+function addBaseLayer(map) {
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 }).addTo(map);
+  L.control.attribution({ prefix: false })
+    .addAttribution('&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors')
+    .addTo(map);
+}
+
+/* Same small offset every render for listings that only have an area name, so pins in the same
+   area don't sit exactly on top of each other and don't jump around when the board refreshes. */
+const stableJitter = (id) => {
+  let h = 0;
+  for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  return [((h & 0xff) / 255 - 0.5) * 0.01, (((h >> 8) & 0xff) / 255 - 0.5) * 0.01];
+};
+
+/* Where to put an item on the map: the reporter's pin, or an approximate spot from the area name. */
+const itemPosition = (item) => {
+  if (item.lat != null && item.lng != null) return { latlng: [item.lat, item.lng], exact: true };
+  const c = approxCoords(item.location);
+  if (!c) return null;
+  const [dy, dx] = stableJitter(item.id);
+  return { latlng: [c[0] + dy, c[1] + dx], exact: false };
+};
+
+function LiveMap({ items, onOpen }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
-  const markersRef = useRef([]);
+  const clusterRef = useRef(null);
+  const meRef = useRef(null);
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
+  const [locating, setLocating] = useState(false);
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
-    if (!containerRef.current) return;
-    if (!mapRef.current) {
-      mapRef.current = L.map(containerRef.current, {
-        zoomControl: true,
-        scrollWheelZoom: false,
-        attributionControl: false,
-      }).setView([6.5244, 3.3792], 11);
-
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        maxZoom: 19,
-      }).addTo(mapRef.current);
-
-      L.control.attribution({ prefix: false })
-        .addAttribution('© <a href="https://openstreetmap.org/copyright">OSM</a>')
-        .addTo(mapRef.current);
-    }
-
-    markersRef.current.forEach((m) => m.remove());
-    markersRef.current = [];
-
-    items.forEach((item) => {
-      const jitter = () => (Math.random() - 0.5) * 0.004;
-
-      const locCoords = approxCoords(item.location);
-      if (locCoords) {
-        const color =
-          item.type === "lost" ? "#f59e0b" :
-          item.type === "found" ? "#0f766e" : "#64748b";
-        const m = L.circleMarker([locCoords[0] + jitter(), locCoords[1] + jitter()], {
-          radius: 8, fillColor: color, color: "#fff", weight: 2, fillOpacity: 0.88,
-        })
-          .addTo(mapRef.current)
-          .bindPopup(
-            `<strong style="font-size:13px">${escapeHtml(item.title)}</strong><br>` +
-            `<span style="font-size:11px;color:#64748b">📍 ${escapeHtml(item.location)}</span>`
-          );
-        markersRef.current.push(m);
-      }
-
-      if (item.pickup) {
-        const pickupCoords = approxCoords(item.pickup);
-        if (pickupCoords) {
-          const p = L.circleMarker([pickupCoords[0] + jitter(), pickupCoords[1] + jitter()], {
-            radius: 7, fillColor: "#2563eb", color: "#fff", weight: 2, fillOpacity: 0.9,
-          })
-            .addTo(mapRef.current)
-            .bindPopup(
-              `<strong style="font-size:13px">Pickup point</strong><br>` +
-              `<span style="font-size:11px;color:#1e40af">🤝 ${escapeHtml(item.pickup)}</span><br>` +
-              `<span style="font-size:11px;color:#64748b">${escapeHtml(item.title)}</span>`
-            );
-          markersRef.current.push(p);
-        }
-      }
-    });
-
-    return () => {};
-  }, [items]);
-
-  useEffect(() => {
+    const map = L.map(containerRef.current, {
+      zoomControl: true,
+      scrollWheelZoom: false,
+      attributionControl: false,
+    }).setView(LAGOS_CENTER, 11);
+    addBaseLayer(map);
+    clusterRef.current = L.markerClusterGroup
+      ? L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 40, spiderfyOnMaxZoom: true })
+      : L.layerGroup(); // cluster script failed to load: plain pins still work
+    clusterRef.current.addTo(map);
+    mapRef.current = map;
     return () => {
-      if (mapRef.current) {
-        mapRef.current.remove();
-        mapRef.current = null;
-      }
+      map.remove();
+      mapRef.current = null;
+      clusterRef.current = null;
+      meRef.current = null;
     };
   }, []);
+
+  // Redraw pins whenever the visible (searched / filtered) listings change, and zoom to them.
+  useEffect(() => {
+    const map = mapRef.current;
+    const layer = clusterRef.current;
+    if (!map || !layer) return;
+    layer.clearLayers();
+    const points = [];
+    items.forEach((item) => {
+      const pos = itemPosition(item);
+      if (!pos) return;
+      const color = item.status === "returned" ? PIN_COLORS.returned : PIN_COLORS[item.type] || PIN_COLORS.returned;
+      const marker = L.circleMarker(pos.latlng, {
+        radius: 8, fillColor: color, color: "#fff", weight: 2, fillOpacity: pos.exact ? 0.92 : 0.6,
+      });
+      marker.bindTooltip(
+        `<strong>${escapeHtml(item.title)}</strong><br>` +
+        `<span style="color:#64748b">${escapeHtml(item.location)}${pos.exact ? "" : " (approximate area)"}</span>`,
+        { direction: "top", offset: [0, -6] }
+      );
+      marker.on("click", () => onOpenRef.current?.(item));
+      layer.addLayer(marker);
+      points.push(pos.latlng);
+    });
+    if (points.length === 1) map.setView(points[0], 14);
+    else if (points.length > 1) map.fitBounds(points, { padding: [24, 24], maxZoom: 14 });
+  }, [items]);
+
+  const nearMe = () => {
+    if (!navigator.geolocation) {
+      setNotice("Your browser can't share its location.");
+      return;
+    }
+    setLocating(true);
+    setNotice("");
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setLocating(false);
+        const map = mapRef.current;
+        if (!map) return;
+        const here = [coords.latitude, coords.longitude];
+        if (meRef.current) meRef.current.remove();
+        meRef.current = L.circleMarker(here, {
+          radius: 7, fillColor: "#2563eb", color: "#fff", weight: 3, fillOpacity: 1,
+        }).bindTooltip("You are here").addTo(map);
+        map.setView(here, 14);
+      },
+      () => {
+        setLocating(false);
+        setNotice("Location is off or was blocked.");
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 }
+    );
+  };
 
   return (
     <div className="relative h-full w-full overflow-hidden rounded-2xl shadow-lg ring-1 ring-white/20">
       <div ref={containerRef} style={{ height: "100%", width: "100%" }} />
-      <div className="pointer-events-none absolute bottom-2 left-2 flex flex-wrap items-center gap-2 rounded-lg bg-white/90 px-2.5 py-1.5 text-xs shadow backdrop-blur">
+      <button
+        type="button"
+        onClick={nearMe}
+        disabled={locating}
+        className="absolute right-2 top-2 z-[1000] inline-flex items-center gap-1.5 rounded-lg bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow transition hover:bg-white disabled:opacity-60"
+      >
+        <LocateFixed className="h-3.5 w-3.5 text-blue-600" /> {locating ? "Finding you…" : "Near me"}
+      </button>
+      {notice && (
+        <p className="absolute right-2 top-11 z-[1000] rounded-md bg-white/95 px-2 py-1 text-[11px] text-slate-600 shadow">{notice}</p>
+      )}
+      <div className="pointer-events-none absolute bottom-5 left-2 z-[1000] flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-white/90 px-2 py-1 text-[11px] text-slate-700 shadow backdrop-blur">
         <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-full bg-amber-400" /> Lost</span>
         <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-full bg-teal-700" /> Found</span>
         <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-full bg-slate-400" /> Returned</span>
-        <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-full bg-blue-600" /> Pickup</span>
       </div>
+    </div>
+  );
+}
+
+/* Where an item was lost/found: type to search places (OpenStreetMap data), then drag the pin or
+   tap the map to fine-tune. The pin is optional; the database rounds it to about 100 m. */
+const PIN_ICON_HTML =
+  '<svg width="28" height="36" viewBox="0 0 28 36" xmlns="http://www.w3.org/2000/svg">' +
+  '<path d="M14 0C6.3 0 0 6.2 0 13.9 0 24.3 14 36 14 36s14-11.7 14-22.1C28 6.2 21.7 0 14 0z" fill="#0f766e"/>' +
+  '<circle cx="14" cy="14" r="5.5" fill="#fff"/></svg>';
+
+function LocationPicker({ location, lat, lng, onChange }) {
+  const mapBox = useRef(null);
+  const mapRef = useRef(null);
+  const markerRef = useRef(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const skipSearch = useRef(false);
+  const [results, setResults] = useState([]);
+  const [open, setOpen] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState("");
+  const [locating, setLocating] = useState(false);
+
+  const placePin = (latlng, zoom) => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (!markerRef.current) {
+      markerRef.current = L.marker(latlng, {
+        draggable: true,
+        icon: L.divIcon({ html: PIN_ICON_HTML, className: "", iconSize: [28, 36], iconAnchor: [14, 36] }),
+      }).addTo(map);
+      markerRef.current.on("dragend", () => {
+        const p = markerRef.current.getLatLng();
+        onChangeRef.current({ lat: p.lat, lng: p.lng });
+      });
+    } else {
+      markerRef.current.setLatLng(latlng);
+    }
+    if (zoom) map.setView(latlng, zoom);
+  };
+
+  useEffect(() => {
+    const map = L.map(mapBox.current, { scrollWheelZoom: false, attributionControl: false })
+      .setView(lat != null ? [lat, lng] : NIGERIA_CENTER, lat != null ? 16 : 5);
+    addBaseLayer(map);
+    map.on("click", (e) => {
+      placePin(e.latlng);
+      onChangeRef.current({ lat: e.latlng.lat, lng: e.latlng.lng });
+    });
+    mapRef.current = map;
+    if (lat != null) placePin([lat, lng]);
+    // The form opens in a modal; let Leaflet measure the box once it is on screen.
+    const t = setTimeout(() => map.invalidateSize(), 150);
+    return () => {
+      clearTimeout(t);
+      map.remove();
+      mapRef.current = null;
+      markerRef.current = null;
+    };
+  }, []);
+
+  // Debounced search while typing (at least 3 characters); stale requests are cancelled.
+  useEffect(() => {
+    if (skipSearch.current) {
+      skipSearch.current = false;
+      return;
+    }
+    if (location.trim().length < 3) {
+      setResults([]);
+      return;
+    }
+    const ctrl = new AbortController();
+    const t = setTimeout(async () => {
+      setSearching(true);
+      setSearchError("");
+      try {
+        const r = await api.searchPlaces(location, ctrl.signal);
+        setResults(r);
+        setOpen(true);
+      } catch (err) {
+        if (err.name !== "AbortError") setSearchError(err.message);
+      } finally {
+        if (!ctrl.signal.aborted) setSearching(false);
+      }
+    }, 450);
+    return () => {
+      clearTimeout(t);
+      ctrl.abort();
+      setSearching(false);
+    };
+  }, [location]);
+
+  const choose = (r) => {
+    skipSearch.current = true;
+    setOpen(false);
+    setResults([]);
+    placePin([r.lat, r.lng], 16);
+    onChange({ location: r.label.slice(0, 160), lat: r.lat, lng: r.lng });
+  };
+
+  const useMyLocation = () => {
+    if (!navigator.geolocation) {
+      setSearchError("Your browser can't share its location.");
+      return;
+    }
+    setLocating(true);
+    setSearchError("");
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setLocating(false);
+        placePin([coords.latitude, coords.longitude], 16);
+        onChangeRef.current({ lat: coords.latitude, lng: coords.longitude });
+      },
+      () => {
+        setLocating(false);
+        setSearchError("Location is off or was blocked. Search or tap the map instead.");
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
+  const clearPin = () => {
+    if (markerRef.current) {
+      markerRef.current.remove();
+      markerRef.current = null;
+    }
+    onChange({ lat: null, lng: null });
+  };
+
+  return (
+    <div>
+      <div className="relative">
+        <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+        <input
+          className={inputCls + " pl-9"}
+          value={location}
+          onChange={(e) => onChange({ location: e.target.value })}
+          onFocus={() => results.length > 0 && setOpen(true)}
+          onBlur={() => setTimeout(() => setOpen(false), 150)}
+          onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
+          placeholder="Search a place, e.g. Ikeja City Mall"
+          autoComplete="off"
+          role="combobox"
+          aria-expanded={open && results.length > 0}
+          aria-controls="place-results"
+        />
+        {searching && <span className="absolute right-3 top-2.5 text-xs text-slate-400">Searching…</span>}
+        {open && results.length > 0 && (
+          <ul id="place-results" role="listbox" className="absolute z-[1100] mt-1 max-h-60 w-full overflow-auto rounded-lg border border-slate-200 bg-white py-1 text-sm shadow-lg">
+            {results.map((r) => (
+              <li key={r.label} role="option" aria-selected="false">
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => choose(r)}
+                  className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-teal-50"
+                >
+                  <MapPin className="mt-0.5 h-4 w-4 flex-none text-teal-600" />
+                  <span>
+                    <span className="block text-slate-800">{r.name}</span>
+                    {r.area && <span className="block text-xs text-slate-500">{r.area}</span>}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="relative mt-2 h-44 overflow-hidden rounded-lg border border-slate-200">
+        <div ref={mapBox} style={{ height: "100%", width: "100%" }} />
+        <button
+          type="button"
+          onClick={useMyLocation}
+          disabled={locating}
+          className="absolute right-2 top-2 z-[1000] inline-flex items-center gap-1.5 rounded-md bg-white/95 px-2 py-1 text-xs font-medium text-slate-700 shadow hover:bg-white disabled:opacity-60"
+        >
+          <LocateFixed className="h-3.5 w-3.5 text-blue-600" /> {locating ? "Finding you…" : "Use my location"}
+        </button>
+      </div>
+      <p className="mt-1.5 text-xs text-slate-500">
+        {lat != null ? (
+          <>Pin set. Drag it to adjust. <button type="button" onClick={clearPin} className="text-teal-700 underline">Remove pin</button></>
+        ) : (
+          "Optional: pick a search result or tap the map to put this listing on the map."
+        )}
+      </p>
+      {searchError && <p className="mt-1 text-xs text-amber-700">{searchError}</p>}
+      <p className="mt-0.5 text-[11px] text-slate-400">
+        The pin is shown to the nearest ~100 m. Place search &copy; OpenStreetMap contributors.
+      </p>
     </div>
   );
 }
@@ -352,6 +592,8 @@ const emptyForm = {
   title: "",
   category: "electronics",
   location: "",
+  lat: null,       // optional map pin
+  lng: null,
   pickup: "",
   date: "",
   by: "",
@@ -466,10 +708,17 @@ function ReportForm({ initialType, user, onCancel, onSubmit }) {
             <ChevronDown className="pointer-events-none absolute right-3 top-2.5 h-4 w-4 text-slate-400" />
           </div>
         </Field>
-        <Field label={f.type === "lost" ? "Where did you lose it?" : "Where did you find it?"}>
-          <input className={inputCls} value={f.location} onChange={set("location")} placeholder="Area, landmark, city" />
-        </Field>
-        <Field label="Pickup / handover spot" hint="Where can the owner collect the item, or where would you like to meet?">
+        <div className="sm:col-span-2">
+          <Field label={f.type === "lost" ? "Where did you lose it?" : "Where did you find it?"}>
+            <LocationPicker
+              location={f.location}
+              lat={f.lat}
+              lng={f.lng}
+              onChange={(patch) => setF((s) => ({ ...s, ...patch }))}
+            />
+          </Field>
+        </div>
+        <Field label="Pickup / handover spot" hint="Shown only to a claimant you approve. Where can the owner collect it, or where would you meet?">
           <div className="relative">
             <MapPin className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input className={inputCls + " pl-9"} value={f.pickup} onChange={set("pickup")} placeholder="e.g. Ikeja Mall info desk, Yaba bus stop, UBA branch entrance" />
@@ -587,7 +836,7 @@ function ClaimPanel({ item, user }) {
   const lostItem = item.type === "lost";
   const [loading, setLoading] = useState(true);
   const [claim, setClaim] = useState(null);
-  const [contact, setContact] = useState(null);
+  const [handover, setHandover] = useState(null); // { contact, pickup } once approved
   const [question, setQuestion] = useState(null);
   const [step, setStep] = useState("idle"); // idle | form
   const [answer, setAnswer] = useState("");
@@ -604,8 +853,8 @@ function ClaimPanel({ item, user }) {
         if (!live) return;
         setClaim(c);
         if (c?.status === "approved") {
-          const ct = await api.getItemContact(item.id);
-          if (live) setContact(ct);
+          const h = await api.getHandoverDetails(item.id);
+          if (live) setHandover(h);
         }
       } catch (err) {
         if (live) setError(err.message);
@@ -691,12 +940,12 @@ function ClaimPanel({ item, user }) {
           <p className="text-xs uppercase tracking-wide text-slate-400">Reporter</p>
           <p className="mt-0.5 font-medium text-slate-800">{item.by || "FoundIt member"}</p>
           <p className="mt-2 text-xs uppercase tracking-wide text-slate-400">Contact</p>
-          <p className="mt-0.5 font-mono text-slate-800">{contact || "Unavailable"}</p>
-          {item.pickup && (
+          <p className="mt-0.5 font-mono text-slate-800">{handover?.contact || "Unavailable"}</p>
+          {handover?.pickup && (
             <>
               <p className="mt-3 text-xs uppercase tracking-wide text-slate-400">Pickup / Handover spot</p>
               <p className="mt-0.5 flex items-start gap-1.5 font-medium text-teal-800">
-                <MapPin className="mt-0.5 h-4 w-4 flex-none text-teal-600" />{item.pickup}
+                <MapPin className="mt-0.5 h-4 w-4 flex-none text-teal-600" />{handover.pickup}
               </p>
             </>
           )}
@@ -765,6 +1014,7 @@ const CLAIM_BADGE = {
 /* What the reporter sees on their own listing: review claims, then close the ticket. */
 function OwnerPanel({ item, onReturned }) {
   const [claims, setClaims] = useState(null);
+  const [handover, setHandover] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [confirmClose, setConfirmClose] = useState(false);
@@ -774,6 +1024,9 @@ function OwnerPanel({ item, onReturned }) {
     api.getClaimsForItem(item.id)
       .then((c) => live && setClaims(c))
       .catch((err) => live && setError(err.message));
+    api.getHandoverDetails(item.id)
+      .then((h) => live && setHandover(h))
+      .catch(() => {});
     return () => { live = false; };
   }, [item.id]);
 
@@ -809,6 +1062,13 @@ function OwnerPanel({ item, onReturned }) {
       <p className="mt-1 text-sm text-slate-500">
         Compare each answer with what you know about the item. Approving a claim shares your contact with that person.
       </p>
+      {handover && (
+        <div className="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+          <p className="font-medium text-slate-700">Shared only with a claimant you approve</p>
+          <p className="mt-1">Contact: <span className="font-mono text-slate-800">{handover.contact}</span></p>
+          {handover.pickup && <p className="mt-0.5">Pickup spot: <span className="text-slate-800">{handover.pickup}</span></p>}
+        </div>
+      )}
 
       {claims === null && !error ? (
         <p className="mt-4 text-sm text-slate-400">Loading claims…</p>
@@ -1641,7 +1901,7 @@ export default function App() {
 
             {/* Right: live map */}
             <div className="h-48 pr-2 pb-4 sm:pr-6 lg:h-60">
-              <LiveMap items={items} />
+              <LiveMap items={visible} onOpen={setSelected} />
             </div>
           </div>
         </div>
