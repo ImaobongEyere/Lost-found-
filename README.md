@@ -64,10 +64,15 @@ claim, or mark someone else's item returned.
    VITE_SUPABASE_URL=https://<project-ref>.supabase.co
    VITE_SUPABASE_ANON_KEY=<anon public key>
    VITE_PAYSTACK_PUBLIC_KEY=<optional; not used yet>
+   VITE_SITE_URL=<optional; defaults to https://ownerfound.vercel.app>
    ```
 
    The anon key is meant to be public; the database rules above are what protect
    the data. Never put the `service_role` key in this app.
+
+   `VITE_SITE_URL` is the public address used in the SEO tags, `sitemap.xml` and
+   `robots.txt` (all generated at build time by `vite.config.js`). Set it only if
+   the site lives somewhere other than `https://ownerfound.vercel.app`.
 
 ## Getting started
 
@@ -90,7 +95,7 @@ npm run preview    # preview the production build locally
 ```
 reclaim-desk/
 ├── index.html                  # HTML entry, SEO tags, Leaflet from CDN
-├── public/                     # manifest, service worker, icons, robots, sitemap
+├── public/                     # manifest, service worker, icons
 ├── supabase/migrations/        # database schema, access rules, photo bucket
 └── src/
     ├── main.jsx                # React entry

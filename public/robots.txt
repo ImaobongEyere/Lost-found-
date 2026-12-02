@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://lost-found-git-main-aima4.vercel.app/sitemap.xml
