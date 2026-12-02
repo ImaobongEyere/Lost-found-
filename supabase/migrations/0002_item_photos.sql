@@ -1,4 +1,4 @@
--- FoundIt: public bucket for listing photos.
+-- OwnerFound: public bucket for listing photos.
 -- Anyone can view photos; signed-in users can upload or delete only inside a folder named after
 -- their own user id (the app uploads to "<user id>/<random>.jpg").
 -- Run after 0001_listings.sql, in the same SQL Editor.

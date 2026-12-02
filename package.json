@@ -1,8 +1,8 @@
 {
-  "name": "reclaim-desk",
+  "name": "ownerfound",
   "private": true,
   "version": "1.0.0",
-  "description": "Reclaim Desk — a community lost & found platform (React + Vite + Tailwind).",
+  "description": "OwnerFound — a community lost & found platform (React + Vite + Tailwind).",
   "type": "module",
   "scripts": {
     "dev": "vite",

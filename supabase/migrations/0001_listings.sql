@@ -1,4 +1,4 @@
--- FoundIt: listings, private contact details and verified claims.
+-- OwnerFound: listings, private contact details and verified claims.
 --
 -- Trust model
 --   * items         public listing fields. Anyone can read; only the reporter can edit or delete.

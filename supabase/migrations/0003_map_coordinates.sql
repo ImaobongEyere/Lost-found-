@@ -1,4 +1,4 @@
--- FoundIt: map coordinates for listings, and a private pickup spot.
+-- OwnerFound: map coordinates for listings, and a private pickup spot.
 --
 --   * items gains lat/lng, chosen by the reporter on a map when posting. They are rounded to
 --     3 decimal places (about 100 m) so a listing never pinpoints a home or exact spot.

@@ -1,4 +1,4 @@
-# FoundIt — Community Lost & Found
+# OwnerFound — Community Lost & Found
 
 A web app where people report lost or found items as "claim tickets", search and
 filter the board, and get items back through a verified handover.

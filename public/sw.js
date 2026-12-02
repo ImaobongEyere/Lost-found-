@@ -1,5 +1,5 @@
 // Bump CACHE whenever this file's caching rules change; old caches are deleted on activate.
-const CACHE = 'foundit-v2';
+const CACHE = 'ownerfound-v1';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/'])));

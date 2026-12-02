@@ -1,6 +1,6 @@
 {
-  "name": "FoundIt",
-  "short_name": "FoundIt",
+  "name": "OwnerFound",
+  "short_name": "OwnerFound",
   "description": "Nigeria's foremost community board for missing, lost & found items. Post a report, search, connect, recover your items.",
   "start_url": "/",
   "display": "standalone",

@@ -825,7 +825,7 @@ function HandoverProtocol() {
         <p className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 flex-none text-amber-600" /> <span>Meet in a public, busy place: the pickup spot, a security desk or a police station.</span></p>
         <p className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 flex-none text-amber-600" /> <span><strong>In person:</strong> the owner shows a valid NIN slip or passport that matches their name.</span></p>
         <p className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 flex-none text-amber-600" /> <span><strong>By proxy:</strong> the proxy shows their own ID <em>and</em> the owner's ID.</span></p>
-        <p className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 flex-none text-amber-600" /> <span>Never send money before seeing the item. FoundIt staff will never ask you for a transfer.</span></p>
+        <p className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 flex-none text-amber-600" /> <span>Never send money before seeing the item. OwnerFound staff will never ask you for a transfer.</span></p>
       </div>
     </div>
   );
@@ -938,7 +938,7 @@ function ClaimPanel({ item, user }) {
         </div>
         <div className="mt-4 rounded-lg border border-slate-200 bg-white p-4 text-sm">
           <p className="text-xs uppercase tracking-wide text-slate-400">Reporter</p>
-          <p className="mt-0.5 font-medium text-slate-800">{item.by || "FoundIt member"}</p>
+          <p className="mt-0.5 font-medium text-slate-800">{item.by || "OwnerFound member"}</p>
           <p className="mt-2 text-xs uppercase tracking-wide text-slate-400">Contact</p>
           <p className="mt-0.5 font-mono text-slate-800">{handover?.contact || "Unavailable"}</p>
           {handover?.pickup && (
@@ -1079,7 +1079,7 @@ function OwnerPanel({ item, onReturned }) {
           {(claims || []).map((c) => (
             <div key={c.id} className="rounded-xl border border-slate-200 p-4 text-sm">
               <div className="flex items-center justify-between gap-2">
-                <p className="font-medium text-slate-800">{c.claimant_name || "FoundIt member"}</p>
+                <p className="font-medium text-slate-800">{c.claimant_name || "OwnerFound member"}</p>
                 <span className={"rounded-md border px-2 py-0.5 font-mono text-xs uppercase tracking-widest " + CLAIM_BADGE[c.status]}>{c.status}</span>
               </div>
               <p className="mt-1 text-xs text-slate-400">{new Date(c.created_at).toLocaleString("en-NG")}</p>
@@ -1805,11 +1805,11 @@ export default function App() {
       <header className="bg-teal-900 text-white">
         <div className="mx-auto flex max-w-screen-2xl items-center justify-between px-4 py-4 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/10">
+            <span className="hidden h-9 w-9 items-center justify-center rounded-lg bg-white/10 sm:flex">
               <HandHeart className="h-5 w-5" />
             </span>
             <div className="leading-tight">
-              <p className="font-serif font-bold tracking-tight" style={{ fontSize: "84px" }}>FoundIt</p>
+              <p className="font-serif text-[26px] font-bold tracking-tight sm:text-6xl lg:text-[84px]">Owner<span className="text-amber-400">Found</span></p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -1832,7 +1832,7 @@ export default function App() {
             ) : (
               <button
                 onClick={() => { setAuthIntent(null); setAuth("signin"); }}
-                className="rounded-lg border border-white/20 px-3 py-2 text-sm font-medium text-white transition hover:bg-white/10"
+                className="whitespace-nowrap rounded-lg border border-white/20 px-3 py-2 text-sm font-medium text-white transition hover:bg-white/10"
               >
                 Sign in
               </button>
@@ -2121,7 +2121,7 @@ export default function App() {
 
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-screen-2xl flex-col items-start justify-between gap-2 px-4 py-6 text-sm text-slate-500 sm:flex-row sm:items-center sm:px-6">
-          <p>FoundIt — Nigeria's verified community lost &amp; found board.</p>
+          <p>OwnerFound — Nigeria's verified community lost &amp; found board.</p>
           <button onClick={() => setShowConditions(true)} className="font-medium text-teal-700 hover:underline">
             Security, legal &amp; service-charge conditions
           </button>
