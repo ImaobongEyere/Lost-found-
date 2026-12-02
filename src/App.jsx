@@ -2,9 +2,8 @@ import React, { useState, useMemo, useEffect, useRef } from "react";
 const L = window.L;
 import { supabase, mapUser } from "./supabase";
 import * as api from "./api";
-import PaystackPop from "@paystack/inline-js";
 import {
-  Search, MapPin, CalendarDays, Shield, Scale, Receipt, Plus, X, Check,
+  Search, MapPin, CalendarDays, Shield, Scale, Plus, X, Check, Flag, UserRound, Trash2, EyeOff,
   ChevronDown, Package, Smartphone, CreditCard, KeyRound, Dog, Gem, Shirt,
   Wallet, Banknote, FileText, ArrowRight, CheckCircle2, AlertTriangle,
   Lock, SlidersHorizontal, Stamp, HandHeart, ImagePlus, LocateFixed,
@@ -29,14 +28,11 @@ const catMap = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
 
 const NAIRA = (n) => "\u20A6" + (n || 0).toLocaleString("en-NG");
 
-/* Service charge: free to list; a verification & handling fee on successful return, tiered by declared value. */
-const feeFor = (value) => {
-  if (!value || value <= 0) return { fee: 1000, band: "No declared value" };
-  if (value <= 20000) return { fee: 1500, band: "Up to \u20A620,000" };
-  if (value <= 100000) return { fee: 3500, band: "\u20A620,001 – \u20A6100,000" };
-  if (value <= 500000) return { fee: 7500, band: "\u20A6100,001 – \u20A6500,000" };
-  return { fee: 15000, band: "Above \u20A6500,000" };
-};
+/* Contact for privacy / account questions (set VITE_CONTACT_EMAIL). */
+const CONTACT_EMAIL = (import.meta.env.VITE_CONTACT_EMAIL || "").trim();
+const LegalLink = ({ href, children }) => (
+  <a href={href} target="_blank" rel="noopener" className="font-medium text-teal-700 underline-offset-2 hover:underline">{children}</a>
+);
 
 
 /* Approximate coordinates for common Nigerian locations used by the live map. */
@@ -542,6 +538,11 @@ function TicketCard({ item, onOpen }) {
         <span className="absolute right-3 top-3">
           <StatusStamp type={item.type} status={item.status} />
         </span>
+        {item.hidden && (
+          <span className="absolute bottom-2 left-3 inline-flex items-center gap-1 rounded-md bg-slate-900/80 px-2 py-0.5 text-[11px] font-medium text-white">
+            <EyeOff className="h-3 w-3" /> Hidden
+          </span>
+        )}
       </div>
 
       {/* seam notches */}
@@ -608,7 +609,7 @@ const emptyForm = {
 
 function ReportForm({ initialType, user, onCancel, onSubmit }) {
   const [f, setF] = useState({ ...emptyForm, type: initialType, by: user?.name || "", contact: user?.email || "" });
-  const [checks, setChecks] = useState({ accurate: false, security: false, fee: false, terms: false });
+  const [checks, setChecks] = useState({ accurate: false, security: false, terms: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const set = (k) => (e) => setF((s) => ({ ...s, [k]: e.target ? e.target.value : e }));
@@ -636,7 +637,6 @@ function ReportForm({ initialType, user, onCancel, onSubmit }) {
   const required =
     f.title.trim().length >= 3 && f.category && f.location.trim().length >= 2 && f.date &&
     f.securityQ.trim().length >= 5 && f.contact.trim().length >= 3;
-  const est = feeFor(Number(f.value));
   const submit = async () => {
     setBusy(true);
     setError(null);
@@ -727,9 +727,6 @@ function ReportForm({ initialType, user, onCancel, onSubmit }) {
         <Field label="Date">
           <input type="date" className={inputCls} value={f.date} onChange={set("date")} />
         </Field>
-        <Field label="Declared value (optional)" hint="Used only to estimate the return handling fee.">
-          <input type="number" min="0" className={inputCls} value={f.value} onChange={set("value")} placeholder="\u20A6" />
-        </Field>
         {f.type === "lost" && (
           <Field label="Reward (optional)">
             <input type="number" min="0" className={inputCls} value={f.reward} onChange={set("reward")} placeholder="\u20A6" />
@@ -771,11 +768,9 @@ function ReportForm({ initialType, user, onCancel, onSubmit }) {
           <Check1 checked={checks.security} onChange={(v) => setChecks((s) => ({ ...s, security: v }))}>
             I agree to the security protocol — claims are released only after identity and ownership verification, at a safe handover.
           </Check1>
-          <Check1 checked={checks.fee} onChange={(v) => setChecks((s) => ({ ...s, fee: v }))}>
-            I understand listing is free. A verification &amp; handling fee (est. <strong>{NAIRA(est.fee)}</strong> for {est.band.toLowerCase()}) applies only on a successful, confirmed return.
-          </Check1>
           <Check1 checked={checks.terms} onChange={(v) => setChecks((s) => ({ ...s, terms: v }))}>
-            I consent to the terms and privacy policy, including that my contact stays hidden until a claim is verified.
+            I agree to the <LegalLink href="/terms.html">Terms of Use</LegalLink> and{" "}
+            <LegalLink href="/privacy.html">Privacy Policy</LegalLink>. My contact stays hidden until I approve a claim.
           </Check1>
         </div>
       </div>
@@ -1179,10 +1174,160 @@ function ItemDetail({ item, onClose, user, onRequireAuth, onReturned }) {
             <Lock className="h-4 w-4" /> Sign in to claim
           </button>
         ) : isOwner ? (
-          <OwnerPanel item={item} onReturned={onReturned} />
+          <>
+            {item.hidden && (
+              <div className="mt-5 flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                <EyeOff className="mt-0.5 h-4 w-4 flex-none" />
+                <p>This listing is hidden from the board because several people reported it. It stays hidden until it is reviewed.</p>
+              </div>
+            )}
+            <OwnerPanel item={item} onReturned={onReturned} />
+          </>
         ) : (
           <ClaimPanel item={item} user={user} />
         )}
+
+        {!isOwner && <ReportListing item={item} user={user} onRequireAuth={onRequireAuth} />}
+      </div>
+    </Modal>
+  );
+}
+
+function ReportListing({ item, user, onRequireAuth }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [details, setDetails] = useState("");
+  const [state, setState] = useState("idle"); // idle | sending | sent
+  const [error, setError] = useState(null);
+
+  if (state === "sent") {
+    return (
+      <p className="mt-6 flex items-center gap-2 border-t border-slate-100 pt-4 text-sm text-slate-500">
+        <CheckCircle2 className="h-4 w-4 text-emerald-600" /> Thanks. We'll review this listing.
+      </p>
+    );
+  }
+  if (!open) {
+    return (
+      <div className="mt-6 border-t border-slate-100 pt-4">
+        <button
+          onClick={() => (user ? setOpen(true) : onRequireAuth())}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 transition hover:text-red-600"
+        >
+          <Flag className="h-3.5 w-3.5" /> Report listing
+        </button>
+      </div>
+    );
+  }
+  const send = async () => {
+    setState("sending");
+    setError(null);
+    try {
+      await api.reportListing(item.id, reason, details);
+      setState("sent");
+    } catch (err) {
+      setError(err.message);
+      setState("idle");
+    }
+  };
+  return (
+    <div className="mt-6 rounded-xl border border-slate-200 p-4">
+      <p className="flex items-center gap-2 text-sm font-semibold text-slate-700"><Flag className="h-4 w-4 text-red-500" /> Report this listing</p>
+      <div className="mt-3 grid gap-2">
+        {api.REPORT_REASONS.map((r) => (
+          <label key={r.id} className="flex cursor-pointer items-center gap-2 text-sm text-slate-600">
+            <input type="radio" name="report-reason" value={r.id} checked={reason === r.id} onChange={() => setReason(r.id)} className="accent-teal-700" />
+            {r.label}
+          </label>
+        ))}
+      </div>
+      <textarea
+        rows={2}
+        maxLength={500}
+        className={inputCls + " mt-3"}
+        value={details}
+        onChange={(e) => setDetails(e.target.value)}
+        placeholder="Anything that helps us review it (optional)"
+      />
+      <ErrorNote error={error} />
+      <div className="mt-3 flex justify-end gap-2">
+        <button onClick={() => setOpen(false)} className={btnSecondary + " px-4 py-2"}>Cancel</button>
+        <button disabled={!reason || state === "sending"} onClick={send} className={btnPrimary + " px-4 py-2"}>
+          {state === "sending" ? "Sending…" : "Send report"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Account: sign out, legal links, delete account                      */
+/* ------------------------------------------------------------------ */
+function AccountModal({ user, startOnDelete, onClose, onDeleted }) {
+  const [confirming, setConfirming] = useState(!!startOnDelete);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  const del = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteMyAccount(user.id);
+      onDeleted();
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal onClose={busy ? () => {} : onClose}>
+      <div className="p-6 sm:p-8">
+        <Eyebrow>Your account</Eyebrow>
+        <h2 className="mt-1 font-serif text-2xl font-semibold text-slate-800">{user.name}</h2>
+        <p className="text-sm text-slate-500">{user.email}</p>
+
+        <button onClick={() => { supabase.auth.signOut(); onClose(); }} className={btnSecondary + " mt-5 w-full"}>
+          Log out
+        </button>
+
+        <div className="mt-5 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          <LegalLink href="/privacy.html">Privacy Policy</LegalLink>
+          <LegalLink href="/terms.html">Terms of Use</LegalLink>
+          {CONTACT_EMAIL && <a href={"mailto:" + CONTACT_EMAIL} className="font-medium text-teal-700 hover:underline">Contact us</a>}
+        </div>
+
+        <div className="mt-6 border-t border-slate-100 pt-5">
+          {!confirming ? (
+            <button onClick={() => setConfirming(true)} className="inline-flex items-center gap-1.5 text-sm font-medium text-red-600 hover:underline">
+              <Trash2 className="h-4 w-4" /> Delete account
+            </button>
+          ) : (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-4">
+              <p className="flex items-center gap-2 font-semibold text-red-700"><AlertTriangle className="h-4 w-4" /> Delete your account?</p>
+              <p className="mt-2 text-sm text-red-700">
+                This permanently deletes your account, every listing you posted (with photos, contact and pickup details),
+                claims you sent and claims on your listings. It cannot be undone.
+              </p>
+              <label className="mt-3 block text-sm text-red-700">
+                Type <strong>DELETE</strong> to confirm
+                <input className={inputCls + " mt-1 bg-white"} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
+              </label>
+              <ErrorNote error={error} />
+              <div className="mt-3 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <button disabled={busy} onClick={() => { setConfirming(false); setTyped(""); }} className={btnSecondary + " bg-white"}>Keep my account</button>
+                <button
+                  disabled={typed.trim().toUpperCase() !== "DELETE" || busy}
+                  onClick={del}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-red-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {busy ? "Deleting…" : "Delete my account"}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </Modal>
   );
@@ -1206,7 +1351,7 @@ function Conditions({ onClose }) {
       <div className="p-6 sm:p-8">
         <Eyebrow>The house rules</Eyebrow>
         <h2 className="mt-1 font-serif text-2xl font-semibold text-slate-800">How reclaiming works</h2>
-        <p className="mt-1 text-sm text-slate-500">Three things keep the board safe, lawful, and fair. Every report and claim agrees to them.</p>
+        <p className="mt-1 text-sm text-slate-500">These rules keep the board safe, lawful and fair. Every report and claim agrees to them.</p>
         <div className="mt-5 grid gap-4">
           <Section Icon={Shield} title="Security protocol">
             <Li>Every reporter sets a private verification question; only the true owner should know the answer.</Li>
@@ -1220,25 +1365,16 @@ function Conditions({ onClose }) {
             <Li>High-value items and official documents may require a police report before release, per local law.</Li>
             <Li>Personal data is collected and shared only as needed to reunite an item with its owner.</Li>
           </Section>
-          <Section Icon={Receipt} title="Service charge">
-            <Li>Listing an item and browsing the board are always free.</Li>
-            <Li>Unlocking a finder's contact is free — no access fee is charged.</Li>
-            <Li>A verification &amp; handling fee applies only on a successful, verified return:</Li>
-            <div className="mt-2 overflow-hidden rounded-lg border border-slate-200">
-              {[0, 20000, 100000, 500000, 500001].map((v, i) => {
-                const info = feeFor(v);
-                return (
-                  <div key={i} className={"flex items-center justify-between px-3 py-2 text-sm " + (i % 2 ? "bg-slate-50" : "bg-white")}>
-                    <span className="text-slate-600">{info.band}</span>
-                    <span className="font-mono text-teal-700">{NAIRA(info.fee)}</span>
-                  </div>
-                );
-              })}
-            </div>
-            <Li>Any reward offered by an owner is separate and voluntary.</Li>
+          <Section Icon={HandHeart} title="Free to use">
+            <Li>Posting, browsing, claiming and contacting are all free. OwnerFound never charges to return an item.</Li>
+            <Li>Never pay a "release fee" or send money before you have the item. Report anyone who asks.</Li>
+            <Li>Any reward is a voluntary, private arrangement between the owner and the finder.</Li>
           </Section>
         </div>
-        <button onClick={onClose} className="mt-6 w-full rounded-lg bg-teal-800 px-5 py-3 text-sm font-semibold text-white transition hover:bg-teal-700">Got it</button>
+        <p className="mt-4 text-center text-sm text-slate-500">
+          Full details: <LegalLink href="/terms.html">Terms of Use</LegalLink> · <LegalLink href="/privacy.html">Privacy Policy</LegalLink>
+        </p>
+        <button onClick={onClose} className="mt-4 w-full rounded-lg bg-teal-800 px-5 py-3 text-sm font-semibold text-white transition hover:bg-teal-700">Got it</button>
       </div>
     </Modal>
   );
@@ -1263,6 +1399,8 @@ function AuthModal({ mode, intent, onClose, onAuth, onSwitch }) {
       ? "You need an account to post a lost or found item."
       : intent === "claim"
       ? "Sign in to start a claim and reach the finder."
+      : intent === "account"
+      ? "Sign in to manage or delete your account."
       : "Sign in to post items and make claims.";
 
   const handleSubmitForm = async () => {
@@ -1386,6 +1524,12 @@ function AuthModal({ mode, intent, onClose, onAuth, onSwitch }) {
               {loading ? "Please wait…" : isSignup ? "Create account" : "Log in"}
               {!loading && <ArrowRight className="h-4 w-4" />}
             </button>
+            {isSignup && (
+              <p className="mt-3 text-center text-xs text-slate-500">
+                By creating an account you confirm you are 18 or older and agree to the{" "}
+                <LegalLink href="/terms.html">Terms</LegalLink> and <LegalLink href="/privacy.html">Privacy Policy</LegalLink>.
+              </p>
+            )}
             {!isSignup && (
               <p className="mt-3 text-center text-xs text-slate-400">
                 Forgot your password?{" "}
@@ -1625,6 +1769,8 @@ export default function App() {
   const [authIntent, setAuthIntent] = useState(null); // 'report' | 'claim'
   const [pendingReport, setPendingReport] = useState(null);
   const [resetPw, setResetPw] = useState(false);
+  const [account, setAccount] = useState(null); // null | 'open' | 'delete'
+  const wantsAccount = useRef(new URLSearchParams(window.location.search).get("account"));
 
   // Restore session on load and listen for auth state changes
   useEffect(() => {
@@ -1639,6 +1785,17 @@ export default function App() {
 
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user) setUser(mapUser(session.user));
+      // Arrived from /delete-account.html: open the account window, signing in first if needed.
+      if (wantsAccount.current) {
+        window.history.replaceState(null, "", window.location.pathname);
+        if (session?.user) {
+          setAccount(wantsAccount.current === "delete" ? "delete" : "open");
+          wantsAccount.current = null;
+        } else {
+          setAuthIntent("account");
+          setAuth("signin");
+        }
+      }
     });
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "PASSWORD_RECOVERY") {
@@ -1648,6 +1805,10 @@ export default function App() {
         setUser(mapUser(session.user));
         setAuth(null);
         setAuthIntent(null);
+        if (wantsAccount.current) {
+          setAccount(wantsAccount.current === "delete" ? "delete" : "open");
+          wantsAccount.current = null;
+        }
       } else {
         setUser(null);
       }
@@ -1823,10 +1984,10 @@ export default function App() {
               <div className="flex items-center gap-2">
                 <span className="hidden text-sm text-teal-100 sm:inline">Hi, {user.name.split(" ")[0]}</span>
                 <button
-                  onClick={() => supabase.auth.signOut()}
-                  className="rounded-lg border border-white/20 px-3 py-2 text-sm font-medium text-white transition hover:bg-white/10"
+                  onClick={() => setAccount("open")}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/20 px-3 py-2 text-sm font-medium text-white transition hover:bg-white/10"
                 >
-                  Log out
+                  <UserRound className="h-4 w-4" /> Account
                 </button>
               </div>
             ) : (
@@ -1855,8 +2016,8 @@ export default function App() {
                 Lost something? Found something? <span className="text-amber-300">Let's reunite them.</span>
               </h1>
               <p className="mt-2 text-sm text-teal-100">
-                Nigeria's foremost community board for missing, lost &amp; found items since 2024.<br />
-                Post a report | search | connect | recover your items.
+                Nigeria's community board for lost &amp; found items.<br />
+                Post a report | search | connect | recover your items. Free to use.
               </p>
               <div className="mt-5 flex flex-col gap-3 sm:flex-row">
                 <div className="relative flex-1">
@@ -1876,27 +2037,6 @@ export default function App() {
                 </button>
               </div>
 
-              {/* App download badges */}
-              <div className="mt-4 flex flex-wrap gap-3">
-                <div className="inline-flex items-center gap-2.5 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 opacity-75">
-                  <svg viewBox="0 0 24 24" className="h-6 w-6 fill-white flex-none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.7 9.05 7.4c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.39-1.32 2.76-2.54 3.99zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"/>
-                  </svg>
-                  <div className="leading-tight">
-                    <p className="text-[10px] text-white/60">Coming Soon</p>
-                    <p className="text-sm font-semibold text-white">App Store</p>
-                  </div>
-                </div>
-                <div className="inline-flex items-center gap-2.5 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 opacity-75">
-                  <svg viewBox="0 0 24 24" className="h-6 w-6 fill-white flex-none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M3.18 23.76c.3.17.64.2.96.07l12.45-7.2-2.69-2.7-10.72 9.83zM.44 1.05C.17 1.37 0 1.83 0 2.4v19.2c0 .57.17 1.03.44 1.35l.07.07 10.76-10.76v-.25L.51.98l-.07.07zM20.12 9.53l-2.69-1.55-3.01 3.02 3.01 3.01 2.72-1.57c.78-.45.78-1.47-.03-1.91zM3.18.24L15.63 7.44l-2.69 2.69L2.22.3c.28-.16.65-.13.96-.06z"/>
-                  </svg>
-                  <div className="leading-tight">
-                    <p className="text-[10px] text-white/60">Coming Soon</p>
-                    <p className="text-sm font-semibold text-white">Google Play</p>
-                  </div>
-                </div>
-              </div>
             </div>
 
             {/* Right: live map */}
@@ -2122,9 +2262,12 @@ export default function App() {
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-screen-2xl flex-col items-start justify-between gap-2 px-4 py-6 text-sm text-slate-500 sm:flex-row sm:items-center sm:px-6">
           <p>OwnerFound — Nigeria's verified community lost &amp; found board.</p>
-          <button onClick={() => setShowConditions(true)} className="font-medium text-teal-700 hover:underline">
-            Security, legal &amp; service-charge conditions
-          </button>
+          <nav className="flex flex-wrap gap-x-4 gap-y-1">
+            <button onClick={() => setShowConditions(true)} className="font-medium text-teal-700 hover:underline">How it works</button>
+            <a href="/privacy.html" className="font-medium text-teal-700 hover:underline">Privacy</a>
+            <a href="/terms.html" className="font-medium text-teal-700 hover:underline">Terms</a>
+            <a href="/delete-account.html" className="font-medium text-teal-700 hover:underline">Delete account</a>
+          </nav>
         </div>
       </footer>
 
@@ -2154,13 +2297,29 @@ export default function App() {
         />
       )}
       {resetPw && <ResetPasswordModal onClose={() => setResetPw(false)} />}
+      {account && user && (
+        <AccountModal
+          user={user}
+          startOnDelete={account === "delete"}
+          onClose={() => setAccount(null)}
+          onDeleted={() => {
+            setAccount(null);
+            setUser(null);
+            setItems((s) => s.filter((it) => it.ownerId !== user.id));
+            setToast({ type: "deleted" });
+            setTimeout(() => setToast(null), 6000);
+          }}
+        />
+      )}
 
       {/* Toast */}
       {toast && (
         <div className="fixed bottom-4 left-1/2 z-[2000] flex -translate-x-1/2 items-center gap-3 rounded-xl bg-teal-900 px-4 py-3 text-sm text-white shadow-lg">
           <CheckCircle2 className="h-5 w-5 text-emerald-400" />
           <span>
-            {toast.type === "returned"
+            {toast.type === "deleted"
+              ? <>Your account and everything you posted have been deleted.</>
+              : toast.type === "returned"
               ? <>Ticket <span className="font-mono text-amber-300">{toast.ref}</span> confirmed returned &amp; closed.</>
               : <>Ticket <span className="font-mono text-amber-300">{toast.ref}</span> posted to the board.</>}
           </span>

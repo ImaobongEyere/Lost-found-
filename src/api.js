@@ -27,6 +27,8 @@ const fromRow = (r) => ({
   // Map position chosen by the reporter (rounded to ~100 m by the database); null for older listings.
   lat: r.lat ?? null,
   lng: r.lng ?? null,
+  // Hidden after several reports, until reviewed. Only the reporter still sees it.
+  hidden: !!r.hidden,
 });
 
 const fail = (error, fallback) => {
@@ -160,7 +162,6 @@ export async function decideClaim(claimId, approve) {
   return data;
 }
 
-// Reporter's contact; null unless the caller is the reporter or an approved claimant.
 // Reporter's contact and pickup spot: { contact, pickup }, or null unless the caller is the
 // reporter or a claimant the reporter approved.
 export async function getHandoverDetails(itemId) {
@@ -173,6 +174,46 @@ export async function markReturned(itemId) {
   const { data, error } = await supabase.rpc("mark_returned", { p_item_id: itemId });
   if (error) fail(error, "Could not close the ticket.");
   return fromRow(data);
+}
+
+/* ---------------------------------------------------------------- safety */
+
+export const REPORT_REASONS = [
+  { id: "scam", label: "Scam or asking for money" },
+  { id: "offensive", label: "Offensive or abusive" },
+  { id: "personal_info", label: "Shares someone's private information" },
+  { id: "prohibited", label: "Prohibited or illegal item" },
+  { id: "spam", label: "Spam, advert or duplicate" },
+  { id: "other", label: "Something else" },
+];
+
+export async function reportListing(itemId, reason, details) {
+  const { error } = await supabase.rpc("report_listing", {
+    p_item_id: itemId,
+    p_reason: reason,
+    p_details: details?.trim() || null,
+  });
+  if (error) fail(error, "Could not send the report.");
+}
+
+// Permanently deletes the signed-in user. Their photos are removed from storage first (the
+// database cannot delete storage files); listings, private details, claims and reports are then
+// deleted by the database along with the account.
+export async function deleteMyAccount(userId) {
+  const { data: mine, error: listError } = await supabase
+    .from("items")
+    .select("image_path")
+    .eq("owner_id", userId)
+    .not("image_path", "is", null);
+  if (listError) fail(listError, "Could not delete your account.");
+  const paths = mine.map((r) => r.image_path).filter((p) => p.startsWith(`${userId}/`));
+  if (paths.length) {
+    const { error } = await supabase.storage.from(BUCKET).remove(paths);
+    if (error) fail(error, "Could not delete your photos, so your account was not deleted. Please try again.");
+  }
+  const { error } = await supabase.rpc("delete_my_account");
+  if (error) fail(error, "Could not delete your account.");
+  await supabase.auth.signOut({ scope: "local" });
 }
 
 /* ---------------------------------------------------------------- place search */

@@ -1,5 +1,5 @@
 // Bump CACHE whenever this file's caching rules change; old caches are deleted on activate.
-const CACHE = 'ownerfound-v1';
+const CACHE = 'ownerfound-v2';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/'])));
@@ -24,17 +24,19 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin) return;
 
   // Pages: network first so new deploys show up; fall back to the cached shell offline.
+  // Only the app itself is stored as the shell, never the privacy/terms pages.
   if (req.mode === 'navigate') {
+    const isApp = url.pathname === '/' || url.pathname === '/index.html';
     e.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok) {
+          if (res.ok && isApp) {
             const clone = res.clone();
             caches.open(CACHE).then((c) => c.put('/', clone));
           }
           return res;
         })
-        .catch(() => caches.match('/'))
+        .catch(() => (isApp ? caches.match('/') : Response.error()))
     );
     return;
   }

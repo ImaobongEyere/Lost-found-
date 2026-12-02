@@ -1,7 +1,7 @@
 {
   "name": "OwnerFound",
   "short_name": "OwnerFound",
-  "description": "Nigeria's foremost community board for missing, lost & found items. Post a report, search, connect, recover your items.",
+  "description": "Nigeria's community lost & found board. Post a report, search, connect, and recover your items through a verified handover. Free to use.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#134e4a",
@@ -9,12 +9,41 @@
   "orientation": "portrait-primary",
   "icons": [
     {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
       "src": "/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ],
-  "categories": ["utilities", "social"],
-  "lang": "en-NG"
+  "categories": [
+    "utilities",
+    "social"
+  ],
+  "lang": "en-NG",
+  "id": "/",
+  "scope": "/"
 }
